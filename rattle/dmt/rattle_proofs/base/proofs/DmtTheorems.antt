@@ -1,0 +1,82 @@
+-- Mechanized 0-escape theorems for `pravirkr/dmt` FDMT and DDMT algorithms.
+-- Reuses `Rattle.dsp_core.specs.Lemmas.ZRing` for exact ℤ ring automation.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Auto use auto, with_powers
+from Rattle.dmt_base.specs use box_weight_nat, ddmt_all_u8, ddmt_sum_u8, fdmt_offset_add_q
+from Rattle.dsp_core.specs.Lemmas.ZRing use to_rat, to_rat_add, to_rat_inj, to_rat_pos, z_to_rat
+from RattleFloats.Solve.Rat use alike, atom, ring
+from RattleGenerated.Prelude use min
+from RattleIntegers.Integer use pos, ℤ, ◌+ℤ◌, ◌≤ℤ◌
+from RattleIntegers.Proofs.Integer use integers
+from native.List use length
+from reals.Rational.Rat use nat, ℚ, ◌+◌ as ◌+ℚ◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use refl, sym, ◌∙◌, ◌≡◌
+
+-- 1. FDMT dyadic box weight: width 1 always yields exact unity weight 2^bits.
+pub box_weight_unity : (bits : ℕ) → 2 ≤ bits → box_weight_nat 1 2 bits ≡ 2 ^ bits
+box_weight_unity bits ge =
+    let split : 4 * (2 ^ (bits - 2)) ≡ 2 ^ bits = grind (with_powers, ge) in
+    split
+
+-- 2. FDMT dyadic box weight positivity: whenever box_len ≥ 1 and box_len ≤ 2^own, weight ≥ 1.
+pub box_weight_pos : (box_len own bits : ℕ) → 1 ≤ box_len → box_len ≤ 2 ^ own → own ≤ bits → 1 ≤ box_weight_nat box_len own bits
+box_weight_pos box_len own bits ge1 le_pow le_bits =
+    let q_pos : 1 ≤ (2 ^ own + box_len / 2) / box_len = grind (ge1, le_pow) in
+    let p_pos : 1 ≤ 2 ^ (bits - own) = grind (with_powers) in
+    grind (q_pos, p_pos)
+
+-- 3. FDMT offset-add linearity over ℚ (exact algebraic superposition).
+pub fdmt_offset_add_linear_q : (a1 a2 b1 b2 : ℚ) →
+    fdmt_offset_add_q (a1 +ℚ a2) (b1 +ℚ b2) ≡ fdmt_offset_add_q a1 b1 +ℚ fdmt_offset_add_q a2 b2
+fdmt_offset_add_linear_q a1 a2 b1 b2 = ring (reify atom) unfold alike in tt
+
+-- 4. FDMT offset-add exact silence / zero preservation over ℚ.
+pub fdmt_offset_add_zero_q : fdmt_offset_add_q (nat 0) (nat 0) ≡ nat 0
+fdmt_offset_add_zero_q = ring (reify atom) unfold alike in tt
+
+-- 5. FDMT Valid-mode streaming ring-buffer index wrap invariants:
+--    proves read prefix (`pos..pos+first` and `0..nb-first`) and write suffix
+--    (`slot0..slot0+first2` and `0..nb-first2`) stay strictly within `[0, d)`.
+pub ring_wrap_bounds : (d n stream_pos : ℕ) → 0 < d →
+    let pos_idx = stream_pos % d in
+    let nb = min d n in
+    let first = min nb (d - pos_idx) in
+    let skip = n - nb in
+    let slot0 = (pos_idx + (skip % d)) % d in
+    let first2 = min nb (d - slot0) in
+    (pos_idx < d)
+    × (pos_idx + first ≤ d)
+    × (nb - first ≤ d)
+    × (slot0 < d)
+    × (slot0 + first2 ≤ d)
+    × (nb - first2 ≤ d)
+ring_wrap_bounds d n stream_pos hd = grind (auto, hd)
+
+-- 6. DDMT u8 -> ℤ sum non-negativity.
+pub ddmt_sum_nonneg : (xs : List ℕ) → pos 0 ≤ℤ ddmt_sum_u8 xs
+ddmt_sum_nonneg [] = omega integers
+ddmt_sum_nonneg (x ∷ xs) =
+    let ih = ddmt_sum_nonneg xs in
+    omega (integers, ih)
+
+-- 7. DDMT u8 -> ℤ upper bound (`≤ 255 * length xs`), establishing signed i32 overflow freedom.
+pub ddmt_sum_upper_bound : (xs : List ℕ) → ddmt_all_u8 xs → ddmt_sum_u8 xs ≤ℤ pos (255 * length xs)
+ddmt_sum_upper_bound [] _ = omega integers
+ddmt_sum_upper_bound (x ∷ xs) h =
+    let ih = ddmt_sum_upper_bound xs h.1 in
+    omega (integers, h.0, ih)
+
+-- 8. DDMT u8 -> ℤ sum associativity across channel blocks (`xs ++ ys`).
+pub ddmt_sum_append : (xs ys : List ℕ) → ddmt_sum_u8 (xs ++ ys) ≡ ddmt_sum_u8 xs +ℤ ddmt_sum_u8 ys
+ddmt_sum_append [] ys =
+    to_rat_inj _ _ (simp (to_rat_add, to_rat_pos) (ring (reify atom) unfold alike in tt))
+ddmt_sum_append (x ∷ xs) ys =
+    let ih = ddmt_sum_append xs ys in
+    to_rat_inj _ _ (simp (ih, to_rat_add, to_rat_pos) (ring (reify atom) unfold alike in tt))
+
+-- 9. DDMT u8 -> ℤ sum commutativity (channel swap invariance).
+pub ddmt_sum_swap : (a b : ℕ) (xs : List ℕ) → ddmt_sum_u8 (a ∷ b ∷ xs) ≡ ddmt_sum_u8 (b ∷ a ∷ xs)
+ddmt_sum_swap a b xs =
+    to_rat_inj _ _ (simp (to_rat_add, to_rat_pos) (ring (reify atom) unfold alike in tt))

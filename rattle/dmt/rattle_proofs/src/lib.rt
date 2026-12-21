@@ -1,0 +1,246 @@
+#![targets("x86_64-linux")]
+#![total]
+
+//! C ABI bridge for proved `pravirkr/dmt` FDMT and DDMT kernels (`base` and AVX2 `opt`).
+
+#[unsafe(no_mangle)]
+pub extern "C" fn dmt_rattle_fdmt_add_slices_base(
+    a: &[f32],
+    b: &[f32],
+    out: &mut [f32],
+    n: usize,
+)
+    requires {
+        (n ≤ length a.now)
+        × (n ≤ length b.now)
+        × (n ≤ length out.old)
+    }
+    ensures { length out.new ≡ length out.old }
+{
+    dmt_base::fdmt_add_slices_base(a, b, out, n);
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn dmt_rattle_fdmt_add_slices_opt(
+    a: &[f32],
+    b: &[f32],
+    out: &mut [f32],
+    n: usize,
+)
+    requires {
+        (n ≤ length a.now)
+        × (n ≤ length b.now)
+        × (n ≤ length out.old)
+    }
+    ensures { length out.new ≡ length out.old }
+{
+    dmt_opt::fdmt_add_slices_opt(a, b, out, n);
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn dmt_rattle_fdmt_box_extend1_base(
+    wf: &[f32],
+    acc: &mut [f32],
+    out: &mut [f32],
+    n: usize,
+    w: f32,
+)
+    requires {
+        (n ≤ length wf.now)
+        × (n ≤ length acc.old)
+        × (n ≤ length out.old)
+    }
+    ensures {
+        (length acc.new ≡ length acc.old)
+        × (length out.new ≡ length out.old)
+    }
+{
+    dmt_base::fdmt_box_extend1_base(wf, acc, out, n, w);
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn dmt_rattle_fdmt_box_extend1_opt(
+    wf: &[f32],
+    acc: &mut [f32],
+    out: &mut [f32],
+    n: usize,
+    w: f32,
+)
+    requires {
+        (n ≤ length wf.now)
+        × (n ≤ length acc.old)
+        × (n ≤ length out.old)
+    }
+    ensures {
+        (length acc.new ≡ length acc.old)
+        × (length out.new ≡ length out.old)
+    }
+{
+    dmt_opt::fdmt_box_extend1_opt(wf, acc, out, n, w);
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn dmt_rattle_fdmt_box_extend4_opt(
+    wf: &[f32],
+    acc: &mut [f32],
+    out0: &mut [f32],
+    out1: &mut [f32],
+    out2: &mut [f32],
+    out3: &mut [f32],
+    s0: usize,
+    head: usize,
+    nsamps: usize,
+    w0: f32,
+    w1: f32,
+    w2: f32,
+    w3: f32,
+    keep_acc: usize,
+)
+    requires {
+        (s0 + 3 ≤ head)
+        × (head ≤ nsamps)
+        × (nsamps ≤ length wf.now)
+        × (nsamps ≤ length acc.old)
+        × (nsamps ≤ length out0.old)
+        × (nsamps ≤ length out1.old)
+        × (nsamps ≤ length out2.old)
+        × (nsamps ≤ length out3.old)
+    }
+    ensures {
+        (length acc.new ≡ length acc.old)
+        × (length out0.new ≡ length out0.old)
+        × (length out1.new ≡ length out1.old)
+        × (length out2.new ≡ length out2.old)
+        × (length out3.new ≡ length out3.old)
+    }
+{
+    dmt_opt::fdmt_box_extend4_opt(
+        wf, acc, out0, out1, out2, out3, s0, head, nsamps, w0, w1, w2, w3, keep_acc,
+    );
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn dmt_rattle_fdmt_offset_add_valid_base(
+    tail: &[f32],
+    head: &[f32],
+    out: &mut [f32],
+    hist: &mut [f32],
+    delay: usize,
+    n: usize,
+    stream_pos: usize,
+)
+    requires {
+        (n ≤ length tail.now)
+        × (n ≤ length head.now)
+        × (n ≤ length out.old)
+        × (delay ≤ length hist.old)
+    }
+    ensures {
+        (length out.new ≡ length out.old)
+        × (length hist.new ≡ length hist.old)
+    }
+{
+    dmt_base::fdmt_offset_add_valid_base(tail, head, out, hist, delay, n, stream_pos);
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn dmt_rattle_fdmt_offset_add_valid_opt(
+    tail: &[f32],
+    head: &[f32],
+    out: &mut [f32],
+    hist: &mut [f32],
+    delay: usize,
+    n: usize,
+    stream_pos: usize,
+)
+    requires {
+        (n ≤ length tail.now)
+        × (n ≤ length head.now)
+        × (n ≤ length out.old)
+        × (delay ≤ length hist.old)
+    }
+    ensures {
+        (length out.new ≡ length out.old)
+        × (length hist.new ≡ length hist.old)
+    }
+{
+    dmt_opt::fdmt_offset_add_valid_opt(tail, head, out, hist, delay, n, stream_pos);
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn dmt_rattle_ddmt_delay_sum_f32_base(
+    stitched: &[f32],
+    active_offsets: &[usize],
+    n_active: usize,
+    ndm: usize,
+    n_out: usize,
+    dmt_out: &mut [f32],
+)
+    requires {
+        (ndm * n_active ≤ length active_offsets.now)
+        × (ndm * n_out ≤ length dmt_out.old)
+        × (specs.all_offsets_ok active_offsets.now (ndm * n_active) n_out (length stitched.now))
+    }
+    ensures { length dmt_out.new ≡ length dmt_out.old }
+{
+    dmt_base::ddmt_delay_sum_f32_base(stitched, active_offsets, n_active, ndm, n_out, dmt_out);
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn dmt_rattle_ddmt_delay_sum_f32_opt(
+    stitched: &[f32],
+    active_offsets: &[usize],
+    n_active: usize,
+    ndm: usize,
+    n_out: usize,
+    dmt_out: &mut [f32],
+)
+    requires {
+        (ndm * n_active ≤ length active_offsets.now)
+        × (ndm * n_out ≤ length dmt_out.old)
+        × (specs.all_offsets_ok active_offsets.now (ndm * n_active) n_out (length stitched.now))
+    }
+    ensures { length dmt_out.new ≡ length dmt_out.old }
+{
+    dmt_opt::ddmt_delay_sum_f32_opt(stitched, active_offsets, n_active, ndm, n_out, dmt_out);
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn dmt_rattle_ddmt_delay_sum_u8_base(
+    stitched: &[u8],
+    active_offsets: &[usize],
+    n_active: usize,
+    ndm: usize,
+    n_out: usize,
+    dmt_out: &mut [i32],
+)
+    requires {
+        (n_active ≤ 8000000)
+        × (ndm * n_active ≤ length active_offsets.now)
+        × (ndm * n_out ≤ length dmt_out.old)
+        × (specs.all_offsets_ok active_offsets.now (ndm * n_active) n_out (length stitched.now))
+    }
+    ensures { length dmt_out.new ≡ length dmt_out.old }
+{
+    dmt_base::ddmt_delay_sum_u8_base(stitched, active_offsets, n_active, ndm, n_out, dmt_out);
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn dmt_rattle_ddmt_delay_sum_u8_opt(
+    stitched: &[u8],
+    active_offsets: &[usize],
+    n_active: usize,
+    ndm: usize,
+    n_out: usize,
+    dmt_out: &mut [i32],
+)
+    requires {
+        (n_active ≤ 8000000)
+        × (ndm * n_active ≤ length active_offsets.now)
+        × (ndm * n_out ≤ length dmt_out.old)
+        × (specs.all_offsets_ok active_offsets.now (ndm * n_active) n_out (length stitched.now))
+    }
+    ensures { length dmt_out.new ≡ length dmt_out.old }
+{
+    dmt_opt::ddmt_delay_sum_u8_opt(stitched, active_offsets, n_active, ndm, n_out, dmt_out);
+}

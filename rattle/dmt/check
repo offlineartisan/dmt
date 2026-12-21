@@ -1,0 +1,63 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+cd "$ROOT"
+
+echo "=== 1. Oracle SHA-256 integrity check ==="
+(cd dsp_flow/dmt/oracle && sha256sum -c sha256sums.txt)
+
+echo "=== 2. Zero-escape check (prototypes/dmt/ and prototypes/dsp_core/) ==="
+if grep -rnE '(^|[^[:alnum:]_])(axiom|postulate|sorry|admit|unproved)([^[:alnum:]_]|$)|proved[[:space:]]*=[[:space:]]*False' prototypes/dmt/ prototypes/dsp_core/; then
+  echo "FAIL: forbidden proof escape found" >&2
+  exit 1
+fi
+
+echo "=== 3. Duplicate spec/lemma check against dsp_core ==="
+if python3 docs/dsp/tools/dup_scan.py --min 2 | grep -q "dmt"; then
+  echo "FAIL: duplicated spec/lemma found in prototypes/dmt/" >&2
+  exit 1
+fi
+
+echo "=== 4. Bazel proofs, unit tests (--nocache_test_results), and shared library ==="
+(cd prototypes && bazel test //dmt/... //dsp_core/... --nocache_test_results && bazel build //dmt:dmt_bridge //dmt:libdmt_rattle.so)
+
+echo "=== 5. Assembly audit (0 ud2 and real AVX2 %ymm in all hot opt kernels) ==="
+SO="prototypes/bazel-bin/dmt/libdmt_rattle.so"
+for sym in \
+  'dmt_opt::fdmt_add_slices_opt' \
+  'dmt_bridge::dmt_rattle_fdmt_box_extend1_opt' \
+  'dmt_bridge::dmt_rattle_fdmt_box_extend4_opt' \
+  'dmt_bridge::dmt_rattle_fdmt_offset_add_valid_opt' \
+  'dmt_bridge::dmt_rattle_ddmt_delay_sum_f32_opt' \
+  'dmt_bridge::dmt_rattle_ddmt_delay_sum_u8_opt'; do
+  n_ud2=$(objdump -d --disassemble="$sym" "$SO" | grep -c '\bud2\b' || true)
+  n_ymm=$(objdump -d --disassemble="$sym" "$SO" | grep -c '%ymm' || true)
+  printf "  %-48s ymm=%3d ud2=%d\n" "$sym" "$n_ymm" "$n_ud2"
+  if [ "$n_ud2" -ne 0 ]; then
+    echo "FAIL: unexpected ud2 in $sym" >&2
+    exit 1
+  fi
+  if [ "$n_ymm" -eq 0 ]; then
+    echo "FAIL: no AVX2 %ymm instructions in $sym" >&2
+    exit 1
+  fi
+done
+
+echo "=== 6. Default zero-Rattle pure-Rust formatting, zero-unsafe, and tests ==="
+if grep -n '\bunsafe\b' dsp_flow/dmt/gedk_app/src/dsp.rs; then
+  echo "FAIL: unsafe found in pure-Rust src/dsp.rs" >&2
+  exit 1
+fi
+(cd dsp_flow/dmt/gedk_app && cargo fmt --check && cargo test --offline --release)
+
+echo "=== 7. Rattle-enabled parity across all DMT_RATTLE selectors ==="
+for mode in rust base opt all; do
+  echo "--- DMT_RATTLE=$mode ---"
+  (cd dsp_flow/dmt/gedk_app && DMT_RATTLE="$mode" cargo test --offline --release --features rattle)
+done
+
+echo "=== 8. Snapshot intact check ==="
+test -f dsp_flow/dmt/gedk_app/orig_snapshot/dsp.rs
+
+echo "=== ALL DMT CHECKS PASSED ==="

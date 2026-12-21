@@ -1,0 +1,51 @@
+{
+  "slug": "dmt",
+  "rounds": 15,
+  "seed": 20261221,
+  "cpu": 0,
+  "machine": "x86_64",
+  "rustc": "rustc 1.100.1 (20ddd0171 2026-11-25)",
+  "git_head": "260617bf6",
+  "summary": {
+    "fdmt_valid_box_64ch_2blk": {
+      "orig_us": 149.77,
+      "rattle_opt_us": 123.78,
+      "backport_us": 132.65,
+      "rattle_speedup": 1.2099693003716272,
+      "backport_speedup": 1.129061439879382,
+      "capture_pct": 65.87148903424394
+    },
+    "fdmt_valid_box_128ch": {
+      "orig_us": 319.38,
+      "rattle_opt_us": 270.8,
+      "backport_us": 285.14,
+      "rattle_speedup": 1.1793943870014771,
+      "backport_speedup": 1.120081363540717,
+      "capture_pct": 70.48167970358176
+    },
+    "ddmt_f32_64ch_2blk": {
+      "orig_us": 444.3,
+      "rattle_opt_us": 256.15,
+      "backport_us": 317.7,
+      "rattle_speedup": 1.7345305485067346,
+      "backport_speedup": 1.3984891406987725,
+      "capture_pct": 67.28673930374701
+    },
+    "ddmt_u8_64ch_2blk": {
+      "orig_us": 414.45,
+      "rattle_opt_us": 93.73,
+      "backport_us": 154.2,
+      "rattle_speedup": 4.421743305238451,
+      "backport_speedup": 2.687743190661479,
+      "capture_pct": 81.14554751808431
+    },
+    "end_to_end_sum": {
+      "orig_us": 1330.91,
+      "rattle_opt_us": 744.39,
+      "backport_us": 898.41,
+      "rattle_speedup": 1.787920310589879,
+      "backport_speedup": 1.4814060395587763,
+      "capture_pct": 73.7400259155698
+    }
+  }
+}

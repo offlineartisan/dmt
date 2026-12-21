@@ -1,0 +1,3 @@
+-- Bridge specs re-exported from `dmt_base`.
+
+pub from Rattle.dmt_base.specs use all_offsets_ok

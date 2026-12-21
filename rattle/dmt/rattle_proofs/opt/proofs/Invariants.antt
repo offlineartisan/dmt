@@ -1,0 +1,160 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, ◌*◌, ◌-◌, ◌≤◌
+from Rattle.dmt_opt.crate.given use
+    ddmt_delay_sum_f32_opt-given, ddmt_delay_sum_u8_opt-given, fdmt_add_slices_opt-given,
+    fdmt_box_extend1_opt-given, fdmt_box_extend4_opt-given, fdmt_copy_slices_opt-given,
+    fdmt_offset_add_valid_opt-given
+from RattleIntegers.Integer use pos, ◌≤ℤ◌
+from native.List use length
+from std.Path use ◌≡◌
+
+abbrev pub fdmt_add_slices_opt {𝓁} : fdmt_add_slices_opt-given {𝓁, _}
+fdmt_add_slices_opt = record {
+  loop-i = λ now. (now.i ≤ now.n) × (length now.out.old ≡ length now.args.out.old);
+  loop-i-measure = λ now. now.n - now.i;
+  loop-i-2 = λ now. (now.i ≤ now.n) × (length now.out.old ≡ length now.args.out.old);
+  loop-i-2-measure = λ now. now.n - now.i;
+  loop-i-3 = λ now. (now.i ≤ now.n) × (length now.out.old ≡ length now.args.out.old);
+  loop-i-3-measure = λ now. now.n - now.i;
+}
+
+abbrev pub fdmt_copy_slices_opt {𝓁} : fdmt_copy_slices_opt-given {𝓁, _}
+fdmt_copy_slices_opt = record {
+  loop-i = λ now. (now.i ≤ now.n) × (length now.dst.old ≡ length now.args.dst.old);
+  loop-i-measure = λ now. now.n - now.i;
+  loop-i-2 = λ now. (now.i ≤ now.n) × (length now.dst.old ≡ length now.args.dst.old);
+  loop-i-2-measure = λ now. now.n - now.i;
+}
+
+abbrev pub fdmt_offset_add_valid_opt {𝓁} : fdmt_offset_add_valid_opt-given {𝓁, _}
+fdmt_offset_add_valid_opt = record {
+  loop-j = λ now.
+    (now.j ≤ now.first)
+    × (length now.out.old ≡ length now.args.out.old)
+    × (length now.hist.old ≡ length now.args.hist.old);
+  loop-j-measure = λ now. now.first - now.j;
+  loop-j2 = λ now.
+    (now.first ≤ now.j2)
+    × (now.j2 ≤ now.n)
+    × (length now.out.old ≡ length now.args.out.old)
+    × (length now.hist.old ≡ length now.args.hist.old);
+  loop-j2-measure = λ now. now.n - now.j2;
+}
+
+abbrev pub fdmt_box_extend1_opt {𝓁} : fdmt_box_extend1_opt-given {𝓁, _}
+fdmt_box_extend1_opt = record {
+  loop-i = λ now.
+    (now.i ≤ now.n)
+    × (length now.acc.old ≡ length now.args.acc.old)
+    × (length now.out.old ≡ length now.args.out.old);
+  loop-i-measure = λ now. now.n - now.i;
+  loop-i-2 = λ now.
+    (now.i ≤ now.n)
+    × (length now.acc.old ≡ length now.args.acc.old)
+    × (length now.out.old ≡ length now.args.out.old);
+  loop-i-2-measure = λ now. now.n - now.i;
+  loop-i-3 = λ now.
+    (now.i ≤ now.n)
+    × (length now.acc.old ≡ length now.args.acc.old)
+    × (length now.out.old ≡ length now.args.out.old);
+  loop-i-3-measure = λ now. now.n - now.i;
+}
+
+abbrev pub fdmt_box_extend4_opt {𝓁} : fdmt_box_extend4_opt-given {𝓁, _}
+fdmt_box_extend4_opt = record {
+  loop-i = λ now.
+    (now.head ≤ now.i)
+    × (now.i ≤ now.nsamps)
+    × (length now.acc.old ≡ length now.args.acc.old)
+    × (length now.out0.old ≡ length now.args.out0.old)
+    × (length now.out1.old ≡ length now.args.out1.old)
+    × (length now.out2.old ≡ length now.args.out2.old)
+    × (length now.out3.old ≡ length now.args.out3.old);
+  loop-i-measure = λ now. now.nsamps - now.i;
+  loop-i-2 = λ now.
+    (now.head ≤ now.i)
+    × (now.i ≤ now.nsamps)
+    × (length now.acc.old ≡ length now.args.acc.old)
+    × (length now.out0.old ≡ length now.args.out0.old)
+    × (length now.out1.old ≡ length now.args.out1.old)
+    × (length now.out2.old ≡ length now.args.out2.old)
+    × (length now.out3.old ≡ length now.args.out3.old);
+  loop-i-2-measure = λ now. now.nsamps - now.i;
+}
+
+abbrev pub ddmt_delay_sum_f32_opt {𝓁} : ddmt_delay_sum_f32_opt-given {𝓁, _}
+ddmt_delay_sum_f32_opt = record {
+  loop-z = λ now.
+    (now.z ≤ now.total)
+    × (length now.dmt_out.old ≡ length now.args.dmt_out.old);
+  loop-z-measure = λ now. now.total - now.z;
+  loop-n_out = λ now.
+    (now.t ≤ now.n_out)
+    × (length now.dmt_out.old ≡ length now.args.dmt_out.old);
+  loop-n_out-measure = λ now. now.n_out - now.t;
+  loop-c0 = λ now.
+    (now.c0 ≤ now.n_active)
+    × (length now.dmt_out.old ≡ length now.args.dmt_out.old);
+  loop-c0-measure = λ now. now.n_active - now.c0;
+  loop-idm = λ now.
+    (now.idm ≤ now.ndm)
+    × (length now.dmt_out.old ≡ length now.args.dmt_out.old);
+  loop-idm-measure = λ now. now.ndm - now.idm;
+  loop-k = λ now. (now.c0 ≤ now.k) × (now.k ≤ now.c_end);
+  loop-k-measure = λ now. now.c_end - now.k;
+  loop-idm2 = λ now.
+    (now.idm2 ≤ now.ndm)
+    × (length now.dmt_out.old ≡ length now.args.dmt_out.old);
+  loop-idm2-measure = λ now. now.ndm - now.idm2;
+  loop-t2 = λ now.
+    (now.t2 ≤ now.n_out)
+    × (length now.dmt_out.old ≡ length now.args.dmt_out.old);
+  loop-t2-measure = λ now. now.n_out - now.t2;
+  loop-k2 = λ now. now.k2 ≤ now.n_active;
+  loop-k2-measure = λ now. now.n_active - now.k2;
+  loop-t2-2 = λ now.
+    (now.t2 ≤ now.n_out)
+    × (length now.dmt_out.old ≡ length now.args.dmt_out.old);
+  loop-t2-2-measure = λ now. now.n_out - now.t2;
+  loop-k3 = λ now. now.k3 ≤ now.n_active;
+  loop-k3-measure = λ now. now.n_active - now.k3;
+}
+
+abbrev pub ddmt_delay_sum_u8_opt {𝓁} : ddmt_delay_sum_u8_opt-given {𝓁, _}
+ddmt_delay_sum_u8_opt = record {
+  loop-n_out = λ now.
+    (now.t ≤ now.n_out)
+    × (length now.dmt_out.old ≡ length now.args.dmt_out.old);
+  loop-n_out-measure = λ now. now.n_out - now.t;
+  loop-idm = λ now.
+    (now.idm ≤ now.ndm)
+    × (length now.dmt_out.old ≡ length now.args.dmt_out.old);
+  loop-idm-measure = λ now. now.ndm - now.idm;
+  loop-j0 = λ now. now.j0 ≤ now.n_active;
+  loop-j0-measure = λ now. now.n_active - now.j0;
+  loop-k = λ now. now.k ≤ now.n_active;
+  loop-k-measure = λ now. now.n_active - now.k;
+  loop-j = λ now. (now.k ≤ now.j) × (now.j ≤ now.blk_end);
+  loop-j-measure = λ now. now.blk_end - now.j;
+  loop-idm2 = λ now.
+    (now.idm2 ≤ now.ndm)
+    × (length now.dmt_out.old ≡ length now.args.dmt_out.old);
+  loop-idm2-measure = λ now. now.ndm - now.idm2;
+  loop-t2 = λ now.
+    (now.t2 ≤ now.n_out)
+    × (length now.dmt_out.old ≡ length now.args.dmt_out.old);
+  loop-t2-measure = λ now. now.n_out - now.t2;
+  loop-k2 = λ now. now.k2 ≤ now.n_active;
+  loop-k2-measure = λ now. now.n_active - now.k2;
+  loop-t2-2 = λ now.
+    (now.t2 ≤ now.n_out)
+    × (length now.dmt_out.old ≡ length now.args.dmt_out.old);
+  loop-t2-2-measure = λ now. now.n_out - now.t2;
+  loop-k3 = λ now.
+    (now.k3 ≤ now.n_active)
+    × (pos 0 ≤ℤ now.acc)
+    × (now.acc ≤ℤ pos (255 * now.k3));
+  loop-k3-measure = λ now. now.n_active - now.k3;
+}

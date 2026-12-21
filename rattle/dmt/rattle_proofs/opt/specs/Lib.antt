@@ -1,0 +1,21 @@
+-- Specifications for optimized AVX2 SIMD `pravirkr/dmt` kernels.
+-- Re-exports shared lane selectors from `dsp_core` and offset invariant from `dmt_base`.
+
+from Prim.Native.Nat use ℕ
+pub from Rattle.dmt_base.specs use all_offsets_ok
+pub from Rattle.dsp_core.specs use clane_f32, lane_f32, lane_z
+from RattleIeee.Arithmetic use add, mul
+from RattleIeee.Float use Float, binary32
+from native.List use get_or
+from std.List use List
+
+-- Unsigned integer lane selector for `u8` / `u16` SIMD vectors.
+abbrev pub lane_u : List ℕ → ℕ → ℕ
+lane_u xs l = get_or xs l 0
+
+-- Exact IEEE-754 binary32 single-width FDMT box-smear recurrence (non-FMA).
+abbrev pub box_acc_f32 : Float → Float → Float
+box_acc_f32 acc x = add binary32 acc x
+
+abbrev pub box_out_f32 : Float → Float → Float → Float
+box_out_f32 acc x w = mul binary32 (add binary32 acc x) w

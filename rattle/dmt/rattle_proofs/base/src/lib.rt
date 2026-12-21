@@ -1,0 +1,260 @@
+#![targets("x86_64-linux")]
+#![total]
+
+//! Proved baseline CPU kernels for `pravirkr/dmt` (FDMT + DDMT).
+//! - FDMT (`f32`): Regime B (`0 ULP` exact IEEE-754 binary32).
+//! - DDMT (`f32`): Regime B (`0 ULP` exact IEEE-754 binary32, ascending active-channel order).
+//! - DDMT (`u8 -> i32`): Regime A (`0 LSB` exact integer accumulation with proved overflow freedom).
+
+use dsp_core::{add32, mul32};
+
+ghost { from RattleIeee.Arithmetic use add, mul };
+ghost { from RattleIeee.Float use binary32 };
+
+/// Exact IEEE-754 elementwise vector sum `out[i] = tail[i] + head[i]` for `i in 0..n`.
+pub fn fdmt_add_slices_base(a: &[f32], b: &[f32], out: &mut [f32], n: usize)
+    requires {
+        (n ≤ length a.now)
+        × (n ≤ length b.now)
+        × (n ≤ length out.old)
+    }
+    ensures {
+        (length out.new ≡ length out.old)
+        × ((i : ℕ) → i < n →
+            specs.clane_f32 out.new i ≡ add binary32 (specs.lane_f32 a.now i) (specs.lane_f32 b.now i))
+    }
+{
+    let mut i: usize = 0;
+    while i < n {
+        out[i] = add32(a[i], b[i]);
+        i += 1;
+    }
+}
+
+/// Exact IEEE-754 single-width FDMT level-0 box extension:
+/// `acc[i] = acc[i] + wf[i]; out[i] = acc[i] * w;` for `i in 0..n`.
+pub fn fdmt_box_extend1_base(wf: &[f32], acc: &mut [f32], out: &mut [f32], n: usize, w: f32)
+    requires {
+        (n ≤ length wf.now)
+        × (n ≤ length acc.old)
+        × (n ≤ length out.old)
+    }
+    ensures {
+        (length acc.new ≡ length acc.old)
+        × (length out.new ≡ length out.old)
+        × ((i : ℕ) → i < n →
+            specs.clane_f32 acc.new i ≡ add binary32 (specs.lane_f32 acc.old i) (specs.lane_f32 wf.now i))
+        × ((i : ℕ) → i < n →
+            specs.clane_f32 out.new i ≡ mul binary32 (add binary32 (specs.lane_f32 acc.old i) (specs.lane_f32 wf.now i)) w)
+    }
+{
+    let mut i: usize = 0;
+    while i < n {
+        let s = add32(acc[i], wf[i]);
+        acc[i] = s;
+        out[i] = mul32(s, w);
+        i += 1;
+    }
+}
+
+/// Valid-mode FDMT streaming offset-add with circular ring-buffer history of length `delay`.
+/// Proves all ring-buffer wrap indices in bounds and preserves buffer lengths.
+pub fn fdmt_offset_add_valid_base(
+    tail: &[f32],
+    head: &[f32],
+    out: &mut [f32],
+    hist: &mut [f32],
+    delay: usize,
+    n: usize,
+    stream_pos: usize,
+)
+    requires {
+        (n ≤ length tail.now)
+        × (n ≤ length head.now)
+        × (n ≤ length out.old)
+        × (delay ≤ length hist.old)
+    }
+    ensures {
+        (length out.new ≡ length out.old)
+        × (length hist.new ≡ length hist.old)
+    }
+{
+    if delay > 0 {
+        let d = delay;
+        let pos = stream_pos % d;
+        let nb = if d < n { d } else { n };
+        let rem_d = d - pos;
+        let first = if nb < rem_d { nb } else { rem_d };
+        if n <= d {
+            let mut j: usize = 0;
+            while j < first {
+                let hv = hist[pos + j];
+                hist[pos + j] = head[j];
+                out[j] = add32(tail[j], hv);
+                j += 1;
+            }
+            let mut j2: usize = first;
+            while j2 < n {
+                let slot = j2 - first;
+                let hv = hist[slot];
+                hist[slot] = head[j2];
+                out[j2] = add32(tail[j2], hv);
+                j2 += 1;
+            }
+            return;
+        }
+        let mut i: usize = 0;
+        while i < first {
+            out[i] = add32(tail[i], hist[pos + i]);
+            i += 1;
+        }
+        let mut i2: usize = first;
+        while i2 < nb {
+            out[i2] = add32(tail[i2], hist[i2 - first]);
+            i2 += 1;
+        }
+        let skip = n - nb;
+        let slot0 = (pos + (skip % d)) % d;
+        let rem2 = d - slot0;
+        let first2 = if nb < rem2 { nb } else { rem2 };
+        let mut u: usize = 0;
+        while u < first2 {
+            hist[slot0 + u] = head[skip + u];
+            u += 1;
+        }
+        let mut u2: usize = 0;
+        let second2 = nb - first2;
+        while u2 < second2 {
+            hist[u2] = head[skip + first2 + u2];
+            u2 += 1;
+        }
+    }
+    if delay < n {
+        let nsum = n - delay;
+        let mut k: usize = 0;
+        while k < nsum {
+            out[delay + k] = add32(tail[delay + k], head[k]);
+            k += 1;
+        }
+    }
+}
+
+/// DDMT `f32` delay-and-sum (Regime B): exact ascending active-channel left-to-right float sum.
+/// `active_offsets[idm * n_active + k] = c * total_stride + delay_table[idm * nchans + c]`.
+pub fn ddmt_delay_sum_f32_base(
+    stitched: &[f32],
+    active_offsets: &[usize],
+    n_active: usize,
+    ndm: usize,
+    n_out: usize,
+    dmt_out: &mut [f32],
+)
+    requires {
+        (ndm * n_active ≤ length active_offsets.now)
+        × (ndm * n_out ≤ length dmt_out.old)
+        × (specs.all_offsets_ok active_offsets.now (ndm * n_active) n_out (length stitched.now))
+    }
+    ensures { length dmt_out.new ≡ length dmt_out.old }
+{
+    let mut idm: usize = 0;
+    while idm < ndm {
+        let out_base = idm * n_out;
+        let mut z: usize = 0;
+        while z < n_out {
+            dmt_out[out_base + z] = 0.0;
+            z += 1;
+        }
+        let off_base = idm * n_active;
+        let mut k: usize = 0;
+        while k < n_active {
+            let src_off = active_offsets[off_base + k];
+            let mut t: usize = 0;
+            while t < n_out {
+                dmt_out[out_base + t] = add32(dmt_out[out_base + t], stitched[src_off + t]);
+                t += 1;
+            }
+            k += 1;
+        }
+        idm += 1;
+    }
+}
+
+/// DDMT `u8 -> i32` delay-and-sum (Regime A): exact integer accumulation, proved overflow-free
+/// for up to 8,000,000 active channels (`8_000_000 * 255 = 2_040_000_000 < i32::MAX`).
+pub fn ddmt_delay_sum_u8_base(
+    stitched: &[u8],
+    active_offsets: &[usize],
+    n_active: usize,
+    ndm: usize,
+    n_out: usize,
+    dmt_out: &mut [i32],
+)
+    requires {
+        (n_active ≤ 8000000)
+        × (ndm * n_active ≤ length active_offsets.now)
+        × (ndm * n_out ≤ length dmt_out.old)
+        × (specs.all_offsets_ok active_offsets.now (ndm * n_active) n_out (length stitched.now))
+    }
+    ensures { length dmt_out.new ≡ length dmt_out.old }
+{
+    let mut idm: usize = 0;
+    while idm < ndm {
+        let out_base = idm * n_out;
+        let off_base = idm * n_active;
+        let mut t: usize = 0;
+        while t < n_out {
+            let mut acc: i32 = 0;
+            let mut k: usize = 0;
+            while k < n_active {
+                let src_off = active_offsets[off_base + k];
+                acc = acc + (stitched[src_off + t] as i32);
+                k += 1;
+            }
+            dmt_out[out_base + t] = acc;
+            t += 1;
+        }
+        idm += 1;
+    }
+}
+
+#[test]
+fn test_dmt_base_kernels()
+    panics_only_if { ⊤ }
+{
+    let a: [f32; 4] = [1.0, 2.0, 3.0, 4.0];
+    let b: [f32; 4] = [10.0, 20.0, 30.0, 40.0];
+    let mut out: [f32; 4] = [0.0; 4];
+    fdmt_add_slices_base(&a, &b, &mut out, 4);
+    assert_eq!(out[0], 11.0);
+    assert_eq!(out[3], 44.0);
+
+    let mut acc: [f32; 4] = [1.0, 2.0, 3.0, 4.0];
+    let mut box_out: [f32; 4] = [0.0; 4];
+    fdmt_box_extend1_base(&a, &mut acc, &mut box_out, 4, 0.5);
+    assert_eq!(acc[0], 2.0);
+    assert_eq!(box_out[0], 1.0);
+    assert_eq!(box_out[3], 4.0);
+
+    let mut hist: [f32; 2] = [100.0, 200.0];
+    let mut vout: [f32; 4] = [0.0; 4];
+    fdmt_offset_add_valid_base(&a, &b, &mut vout, &mut hist, 2, 4, 0);
+    assert_eq!(vout[0], 101.0);
+    assert_eq!(vout[1], 202.0);
+    assert_eq!(vout[2], 13.0);
+    assert_eq!(vout[3], 24.0);
+    assert_eq!(hist[0], 30.0);
+    assert_eq!(hist[1], 40.0);
+
+    let st_f32: [f32; 8] = [1.0, 2.0, 3.0, 4.0, 10.0, 20.0, 30.0, 40.0];
+    let offsets: [usize; 2] = [0, 4];
+    let mut dout_f32: [f32; 4] = [0.0; 4];
+    ddmt_delay_sum_f32_base(&st_f32, &offsets, 2, 1, 4, &mut dout_f32);
+    assert_eq!(dout_f32[0], 11.0);
+    assert_eq!(dout_f32[3], 44.0);
+
+    let st_u8: [u8; 8] = [1, 2, 3, 4, 10, 20, 30, 40];
+    let mut dout_i32: [i32; 4] = [0; 4];
+    ddmt_delay_sum_u8_base(&st_u8, &offsets, 2, 1, 4, &mut dout_i32);
+    assert_eq!(dout_i32[0], 11);
+    assert_eq!(dout_i32[3], 44);
+}

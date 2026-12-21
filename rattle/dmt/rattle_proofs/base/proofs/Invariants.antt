@@ -1,0 +1,115 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, ◌*◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.dmt_base.crate.given use
+    ddmt_delay_sum_f32_base-given, ddmt_delay_sum_u8_base-given, fdmt_add_slices_base-given,
+    fdmt_box_extend1_base-given, fdmt_offset_add_valid_base-given
+from Rattle.dmt_base.specs use clane_f32, lane_f32
+from RattleIeee.Arithmetic use add, mul
+from RattleIeee.Float use binary32
+from RattleIntegers.Integer use pos, ◌≤ℤ◌
+from native.List use length
+from std.Path use ◌≡◌
+
+abbrev pub fdmt_add_slices_base {𝓁} : fdmt_add_slices_base-given {𝓁, _}
+fdmt_add_slices_base = record {
+  loop-i = λ now.
+    (now.i ≤ now.n)
+    × (length now.out.old ≡ length now.args.out.old)
+    × ((j : ℕ) → j < now.i →
+        clane_f32 now.out.old j ≡ add binary32 (lane_f32 now.a.now j) (lane_f32 now.b.now j));
+  loop-i-measure = λ now. now.n - now.i;
+}
+
+abbrev pub fdmt_box_extend1_base {𝓁} : fdmt_box_extend1_base-given {𝓁, _}
+fdmt_box_extend1_base = record {
+  loop-i = λ now.
+    (now.i ≤ now.n)
+    × (length now.acc.old ≡ length now.args.acc.old)
+    × (length now.out.old ≡ length now.args.out.old)
+    × ((j : ℕ) → now.i ≤ j → j < now.n → lane_f32 now.acc.old j ≡ lane_f32 now.args.acc.old j)
+    × ((j : ℕ) → j < now.i →
+        clane_f32 now.acc.old j ≡ add binary32 (lane_f32 now.args.acc.old j) (lane_f32 now.wf.now j))
+    × ((j : ℕ) → j < now.i →
+        clane_f32 now.out.old j ≡ mul binary32 (add binary32 (lane_f32 now.args.acc.old j) (lane_f32 now.wf.now j)) now.w);
+  loop-i-measure = λ now. now.n - now.i;
+}
+
+abbrev pub fdmt_offset_add_valid_base {𝓁} : fdmt_offset_add_valid_base-given {𝓁, _}
+fdmt_offset_add_valid_base = record {
+  loop-j = λ now.
+    (now.j ≤ now.first)
+    × (length now.out.old ≡ length now.args.out.old)
+    × (length now.hist.old ≡ length now.args.hist.old);
+  loop-j-measure = λ now. now.first - now.j;
+  loop-j2 = λ now.
+    (now.first ≤ now.j2)
+    × (now.j2 ≤ now.n)
+    × (length now.out.old ≡ length now.args.out.old)
+    × (length now.hist.old ≡ length now.args.hist.old);
+  loop-j2-measure = λ now. now.n - now.j2;
+  loop-i = λ now.
+    (now.i ≤ now.first)
+    × (length now.out.old ≡ length now.args.out.old)
+    × (length now.hist.old ≡ length now.args.hist.old);
+  loop-i-measure = λ now. now.first - now.i;
+  loop-i2 = λ now.
+    (now.first ≤ now.i2)
+    × (now.i2 ≤ now.nb)
+    × (length now.out.old ≡ length now.args.out.old)
+    × (length now.hist.old ≡ length now.args.hist.old);
+  loop-i2-measure = λ now. now.nb - now.i2;
+  loop-u = λ now.
+    (now.u ≤ now.first2)
+    × (length now.out.old ≡ length now.args.out.old)
+    × (length now.hist.old ≡ length now.args.hist.old);
+  loop-u-measure = λ now. now.first2 - now.u;
+  loop-u2 = λ now.
+    (now.u2 ≤ now.second2)
+    × (length now.out.old ≡ length now.args.out.old)
+    × (length now.hist.old ≡ length now.args.hist.old);
+  loop-u2-measure = λ now. now.second2 - now.u2;
+  loop-k = λ now.
+    (now.k ≤ now.nsum)
+    × (length now.out.old ≡ length now.args.out.old)
+    × (length now.hist.old ≡ length now.args.hist.old);
+  loop-k-measure = λ now. now.nsum - now.k;
+}
+
+abbrev pub ddmt_delay_sum_f32_base {𝓁} : ddmt_delay_sum_f32_base-given {𝓁, _}
+ddmt_delay_sum_f32_base = record {
+  loop-idm = λ now.
+    (now.idm ≤ now.ndm)
+    × (length now.dmt_out.old ≡ length now.args.dmt_out.old);
+  loop-idm-measure = λ now. now.ndm - now.idm;
+  loop-z = λ now.
+    (now.z ≤ now.n_out)
+    × (length now.dmt_out.old ≡ length now.args.dmt_out.old);
+  loop-z-measure = λ now. now.n_out - now.z;
+  loop-k = λ now.
+    (now.k ≤ now.n_active)
+    × (length now.dmt_out.old ≡ length now.args.dmt_out.old);
+  loop-k-measure = λ now. now.n_active - now.k;
+  loop-t = λ now.
+    (now.t ≤ now.n_out)
+    × (length now.dmt_out.old ≡ length now.args.dmt_out.old);
+  loop-t-measure = λ now. now.n_out - now.t;
+}
+
+abbrev pub ddmt_delay_sum_u8_base {𝓁} : ddmt_delay_sum_u8_base-given {𝓁, _}
+ddmt_delay_sum_u8_base = record {
+  loop-idm = λ now.
+    (now.idm ≤ now.ndm)
+    × (length now.dmt_out.old ≡ length now.args.dmt_out.old);
+  loop-idm-measure = λ now. now.ndm - now.idm;
+  loop-t = λ now.
+    (now.t ≤ now.n_out)
+    × (length now.dmt_out.old ≡ length now.args.dmt_out.old);
+  loop-t-measure = λ now. now.n_out - now.t;
+  loop-k = λ now.
+    (now.k ≤ now.n_active)
+    × (pos 0 ≤ℤ now.acc)
+    × (now.acc ≤ℤ pos (255 * now.k));
+  loop-k-measure = λ now. now.n_active - now.k;
+}

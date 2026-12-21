@@ -1,0 +1,85 @@
+{
+  "slug": "dmt",
+  "repo": "https://github.com/pravirkr/dmt",
+  "upstream_commit": "2d98ac2fedfc665d8444c9fd36b9112116ee2a4e",
+  "license": "MIT",
+  "compiler": "g++ (GCC) 16.2.1 20260810",
+  "upstream_build": "CMake RelWithDebInfo (-O2 -DNDEBUG -g -fno-fast-math), DMT_GPU=OFF, DMT_ENABLE_NATIVE_ARCH=OFF, Exec::cpu(1)",
+  "driver": "oracle/gen_oracle.cpp",
+  "contract": {
+    "fdmt_f32": "Regime B (0 ULP bit-exact IEEE-754 binary32 parity vs CPU tree)",
+    "ddmt_f32": "Regime B (0 ULP bit-exact IEEE-754 binary32 parity vs scalar ascending active-channel sum)",
+    "ddmt_u8": "Regime A (0 LSB exact i32 integer parity)"
+  },
+  "fixtures": [
+    {
+      "name": "fdmt_valid_box_64ch",
+      "api": "FDMT(1200..1500 MHz, 64ch, 1024s, tsamp=0.001, dt=0..64, box=true, mode=valid)",
+      "blocks": 2,
+      "inputs": ["inputs/wf_64x1024_b0.bin", "inputs/wf_64x1024_b1.bin"],
+      "goldens": ["golden/fdmt_valid_box_64ch_b0.bin", "golden/fdmt_valid_box_64ch_b1.bin"],
+      "elements_per_block": 66560
+    },
+    {
+      "name": "fdmt_valid_nobox_64ch",
+      "api": "FDMT(1200..1500 MHz, 64ch, 1024s, tsamp=0.001, dt=0..64, box=false, mode=valid)",
+      "blocks": 2,
+      "inputs": ["inputs/wf_64x1024_b0.bin", "inputs/wf_64x1024_b1.bin"],
+      "goldens": ["golden/fdmt_valid_nobox_64ch_b0.bin", "golden/fdmt_valid_nobox_64ch_b1.bin"],
+      "elements_per_block": 66560
+    },
+    {
+      "name": "fdmt_full_box_64ch",
+      "api": "FDMT(1200..1500 MHz, 64ch, 1024s, tsamp=0.001, dt=0..64, box=true, mode=full)",
+      "inputs": ["inputs/wf_64x1024_b0.bin"],
+      "goldens": ["golden/fdmt_full_box_64ch.bin"],
+      "elements": 70720
+    },
+    {
+      "name": "fdmt_roll_box_64ch",
+      "api": "FDMT(1200..1500 MHz, 64ch, 1024s, tsamp=0.001, dt=0..64, box=true, mode=roll)",
+      "inputs": ["inputs/wf_64x1024_b0.bin"],
+      "goldens": ["golden/fdmt_roll_box_64ch.bin"],
+      "elements": 66560
+    },
+    {
+      "name": "fdmt_valid_box_128ch",
+      "api": "FDMT(1100..1500 MHz, 128ch, 2048s, tsamp=0.0005, dt=0..128, box=true, mode=valid)",
+      "inputs": ["inputs/wf_128x2048.bin"],
+      "goldens": ["golden/fdmt_valid_box_128ch.bin"],
+      "elements": 264192
+    },
+    {
+      "name": "fdmt_valid_zero_32ch",
+      "api": "FDMT(1200..1500 MHz, 32ch, 256s, tsamp=0.001, dt=0..32, box=true, mode=valid, all-zero input)",
+      "goldens": ["golden/fdmt_valid_zero_32ch.bin"],
+      "elements": 8448
+    },
+    {
+      "name": "ddmt_f32_64ch",
+      "api": "DDMT(1200..1500 MHz, 64ch, tsamp=0.001, dm=0..100 step 2, nbits=32, kill_mask={7,19,42,55})",
+      "blocks": 2,
+      "inputs": ["inputs/wf_64x1024_b0.bin", "inputs/wf_64x1024_b1.bin"],
+      "goldens": [
+        "golden/ddmt_f32_64ch_dms.bin",
+        "golden/ddmt_f32_64ch_delays.bin",
+        "golden/ddmt_f32_64ch_b0.bin",
+        "golden/ddmt_f32_64ch_b1.bin"
+      ],
+      "ndm": 51,
+      "time_offset": 104,
+      "n_out_b0": 920,
+      "n_out_b1": 1024
+    },
+    {
+      "name": "ddmt_u8_64ch",
+      "api": "DDMT(1200..1500 MHz, 64ch, tsamp=0.001, dm=0..100 step 2, nbits=8, kill_mask={7,19,42,55})",
+      "blocks": 2,
+      "inputs": ["inputs/wf_u8_64x1024_b0.bin", "inputs/wf_u8_64x1024_b1.bin"],
+      "goldens": ["golden/ddmt_u8_64ch_b0.bin", "golden/ddmt_u8_64ch_b1.bin"],
+      "ndm": 51,
+      "n_out_b0": 920,
+      "n_out_b1": 1024
+    }
+  ]
+}

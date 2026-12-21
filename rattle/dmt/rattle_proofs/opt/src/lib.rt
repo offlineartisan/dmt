@@ -1,0 +1,720 @@
+#![targets("x86_64-linux")]
+#![total]
+
+//! Roofline-optimized proved AVX2 SIMD kernels for `pravirkr/dmt` (FDMT + DDMT).
+//! - FDMT (`f32`): 4x-unrolled `f32x8` offset-add + 4-width register-blocked `f32x8` box smear (`0 ULP`).
+//! - DDMT (`f32`): 4x `f32x8` (32 samples/tile) register-accumulated ascending active-channel sum (`0 ULP`).
+//! - DDMT (`u8 -> i32`): 255-channel `u16x16` widened-accumulate (`2x u8x16 -> u16x16 -> 4x i32x8`, `0 LSB`).
+
+use core::simd::prelude::*;
+use dsp_core::{add32, mul32};
+
+ghost { from RattleIeee.Arithmetic use add, mul };
+ghost { from RattleIeee.Float use binary32 };
+ghost { from Rattle.core.specs.Numbers.Simd use i32 as simd_i32 };
+
+// ============================================================================
+// Proved lane-exact SIMD primitives (`0 ULP` / `0 LSB`)
+// ============================================================================
+
+/// Exact IEEE-754 binary32 8-lane add: every lane equals scalar `add binary32`.
+#[inline(always)]
+pub fn add_f32x8(a: f32x8, b: f32x8) -> f32x8
+    ensures {
+        (l : ℕ) → l < 8 →
+            specs.clane_f32 result l ≡ add binary32 (specs.lane_f32 a l) (specs.lane_f32 b l)
+    }
+{
+    a + b
+}
+
+/// Exact IEEE-754 binary32 8-lane box-smear step (non-FMA):
+/// `s = acc + x`, `out = s * w` — bit-identical to `fdmt_box_extend1_base`.
+#[inline(always)]
+pub fn box_step_f32x8(acc: f32x8, x: f32x8, w: f32x8) -> (f32x8, f32x8)
+    ensures {
+        (l : ℕ) → l < 8 →
+            (specs.clane_f32 result.0 l ≡ specs.box_acc_f32 (specs.lane_f32 acc l) (specs.lane_f32 x l))
+            × (specs.clane_f32 result.1 l ≡ specs.box_out_f32 (specs.lane_f32 acc l) (specs.lane_f32 x l) (specs.lane_f32 w l))
+    }
+{
+    let s = acc + x;
+    let o = s * w;
+    (s, o)
+}
+
+/// 4-width register-blocked FDMT box-smear step in `f32x8` (matches upstream `kBoxBlock = 4`, `0 ULP`).
+#[inline(always)]
+pub fn box_block4_f32x8(
+    acc: f32x8,
+    x0: f32x8,
+    x1: f32x8,
+    x2: f32x8,
+    x3: f32x8,
+    w0: f32x8,
+    w1: f32x8,
+    w2: f32x8,
+    w3: f32x8,
+) -> (f32x8, f32x8, f32x8, f32x8, f32x8)
+    ensures {
+        (l : ℕ) → l < 8 →
+            let a0 = specs.lane_f32 acc l in
+            let a1 = specs.box_acc_f32 a0 (specs.lane_f32 x0 l) in
+            let a2 = specs.box_acc_f32 a1 (specs.lane_f32 x1 l) in
+            let a3 = specs.box_acc_f32 a2 (specs.lane_f32 x2 l) in
+            let a4 = specs.box_acc_f32 a3 (specs.lane_f32 x3 l) in
+            (specs.clane_f32 result.0 l ≡ a4)
+            × (specs.clane_f32 result.1 l ≡ mul binary32 a1 (specs.lane_f32 w0 l))
+            × (specs.clane_f32 result.2 l ≡ mul binary32 a2 (specs.lane_f32 w1 l))
+            × (specs.clane_f32 result.3 l ≡ mul binary32 a3 (specs.lane_f32 w2 l))
+            × (specs.clane_f32 result.4 l ≡ mul binary32 a4 (specs.lane_f32 w3 l))
+    }
+{
+    let (a1, o0) = box_step_f32x8(acc, x0, w0);
+    let (a2, o1) = box_step_f32x8(a1, x1, w1);
+    let (a3, o2) = box_step_f32x8(a2, x2, w2);
+    let (a4, o3) = box_step_f32x8(a3, x3, w3);
+    (a4, o0, o1, o2, o3)
+}
+
+/// Exact integer 16-lane `u8 -> u16` widening accumulate (`vpmovzxbw` + `vpaddw`).
+#[inline(always)]
+pub fn widen_add_u8x16_u16x16(acc: u16x16, x: u8x16) -> u16x16
+    ensures {
+        (l : ℕ) → l < 16 →
+            specs.lane_u result l ≡ (specs.lane_u acc l + specs.lane_u x l) % 65536
+    }
+{
+    acc + x.cast::<u16>()
+}
+
+/// Exact integer 8-lane `u8 -> i32` widening accumulate (`vpmovzxbd` + `vpaddd`).
+#[inline(always)]
+pub fn widen_add_u8x8_i32x8(acc: i32x8, x: u8x8) -> i32x8
+    ensures {
+        (l : ℕ) → l < 8 →
+            specs.lane_z result l ≡ simd_i32.add (specs.lane_z acc l) (pos (specs.lane_u x l))
+    }
+{
+    acc + x.cast::<i32>()
+}
+
+/// Exact widening of 16-lane `u16x16` partial sum into two `i32x8` accumulators.
+#[inline(always)]
+pub fn flush_u16x16_to_i32x8(acc_lo: i32x8, acc_hi: i32x8, sub: u16x16) -> (i32x8, i32x8)
+    ensures {
+        ((l : ℕ) → l < 8 →
+            specs.lane_z result.0 l ≡ simd_i32.add (specs.lane_z acc_lo l) (pos (specs.lane_u sub l)))
+        × ((l : ℕ) → l < 8 →
+            specs.lane_z result.1 l ≡ simd_i32.add (specs.lane_z acc_hi l) (pos (specs.lane_u sub (8 + l))))
+    }
+{
+    let lo = sub.extract::<0, 8>().cast::<i32>();
+    let hi = sub.extract::<8, 8>().cast::<i32>();
+    (acc_lo + lo, acc_hi + hi)
+}
+
+// ============================================================================
+// FDMT vectorized kernels (Regime B, 0 ULP)
+// ============================================================================
+
+/// 4x-unrolled `f32x8` vector slice addition `out[i] = a[i] + b[i]` (`0 ULP`).
+pub fn fdmt_add_slices_opt(a: &[f32], b: &[f32], out: &mut [f32], n: usize)
+    requires {
+        (n ≤ length a.now)
+        × (n ≤ length b.now)
+        × (n ≤ length out.old)
+    }
+    ensures { length out.new ≡ length out.old }
+{
+    let mut i: usize = 0;
+    while i + 32 <= n {
+        let a0 = unsafe { f32x8::from_slice_unchecked(a.split_at(i).1) };
+        let b0 = unsafe { f32x8::from_slice_unchecked(b.split_at(i).1) };
+        let a1 = unsafe { f32x8::from_slice_unchecked(a.split_at(i + 8).1) };
+        let b1 = unsafe { f32x8::from_slice_unchecked(b.split_at(i + 8).1) };
+        let a2 = unsafe { f32x8::from_slice_unchecked(a.split_at(i + 16).1) };
+        let b2 = unsafe { f32x8::from_slice_unchecked(b.split_at(i + 16).1) };
+        let a3 = unsafe { f32x8::from_slice_unchecked(a.split_at(i + 24).1) };
+        let b3 = unsafe { f32x8::from_slice_unchecked(b.split_at(i + 24).1) };
+        let s0 = add_f32x8(a0, b0);
+        let s1 = add_f32x8(a1, b1);
+        let s2 = add_f32x8(a2, b2);
+        let s3 = add_f32x8(a3, b3);
+        unsafe { s0.copy_to_slice_unchecked(out.split_at_mut(i).1) };
+        unsafe { s1.copy_to_slice_unchecked(out.split_at_mut(i + 8).1) };
+        unsafe { s2.copy_to_slice_unchecked(out.split_at_mut(i + 16).1) };
+        unsafe { s3.copy_to_slice_unchecked(out.split_at_mut(i + 24).1) };
+        i += 32;
+    }
+    while i + 8 <= n {
+        let av = unsafe { f32x8::from_slice_unchecked(a.split_at(i).1) };
+        let bv = unsafe { f32x8::from_slice_unchecked(b.split_at(i).1) };
+        let sv = add_f32x8(av, bv);
+        unsafe { sv.copy_to_slice_unchecked(out.split_at_mut(i).1) };
+        i += 8;
+    }
+    while i < n {
+        out[i] = add32(a[i], b[i]);
+        i += 1;
+    }
+}
+
+/// Fast `f32x8` slice copy helper for FDMT history/padding moves.
+#[inline(always)]
+pub fn fdmt_copy_slices_opt(src: &[f32], dst: &mut [f32], n: usize)
+    requires { (n ≤ length src.now) × (n ≤ length dst.old) }
+    ensures { length dst.new ≡ length dst.old }
+{
+    let mut i: usize = 0;
+    while i + 8 <= n {
+        let v = unsafe { f32x8::from_slice_unchecked(src.split_at(i).1) };
+        unsafe { v.copy_to_slice_unchecked(dst.split_at_mut(i).1) };
+        i += 8;
+    }
+    while i < n {
+        dst[i] = src[i];
+        i += 1;
+    }
+}
+
+/// Vectorized Valid-mode FDMT streaming offset-add with circular ring-buffer history.
+pub fn fdmt_offset_add_valid_opt(
+    tail: &[f32],
+    head: &[f32],
+    out: &mut [f32],
+    hist: &mut [f32],
+    delay: usize,
+    n: usize,
+    stream_pos: usize,
+)
+    requires {
+        (n ≤ length tail.now)
+        × (n ≤ length head.now)
+        × (n ≤ length out.old)
+        × (delay ≤ length hist.old)
+    }
+    ensures {
+        (length out.new ≡ length out.old)
+        × (length hist.new ≡ length hist.old)
+    }
+{
+    if delay > 0 {
+        let d = delay;
+        let pos = stream_pos % d;
+        let nb = if d < n { d } else { n };
+        let rem_d = d - pos;
+        let first = if nb < rem_d { nb } else { rem_d };
+        if n <= d {
+            let mut j: usize = 0;
+            while j < first {
+                let hv = hist[pos + j];
+                hist[pos + j] = head[j];
+                out[j] = add32(tail[j], hv);
+                j += 1;
+            }
+            let mut j2: usize = first;
+            while j2 < n {
+                let slot = j2 - first;
+                let hv = hist[slot];
+                hist[slot] = head[j2];
+                out[j2] = add32(tail[j2], hv);
+                j2 += 1;
+            }
+            return;
+        }
+        // Read history prefix in SIMD via split_at
+        if first > 0 {
+            let (_, hist_p) = hist.split_at(pos);
+            fdmt_add_slices_opt(tail, hist_p, out, first);
+        }
+        let second = nb - first;
+        if second > 0 {
+            let (_, tail_s) = tail.split_at(first);
+            let (_, out_s) = out.split_at_mut(first);
+            fdmt_add_slices_opt(tail_s, hist, out_s, second);
+        }
+        let skip = n - nb;
+        let slot0 = (pos + (skip % d)) % d;
+        let rem2 = d - slot0;
+        let first2 = if nb < rem2 { nb } else { rem2 };
+        if first2 > 0 {
+            let (_, head_s) = head.split_at(skip);
+            let (_, hist_s) = hist.split_at_mut(slot0);
+            fdmt_copy_slices_opt(head_s, hist_s, first2);
+        }
+        let second2 = nb - first2;
+        if second2 > 0 {
+            let (_, head_s2) = head.split_at(skip + first2);
+            fdmt_copy_slices_opt(head_s2, hist, second2);
+        }
+    }
+    if delay < n {
+        let nsum = n - delay;
+        let (_, tail_ov) = tail.split_at(delay);
+        let (_, out_ov) = out.split_at_mut(delay);
+        fdmt_add_slices_opt(tail_ov, head, out_ov, nsum);
+    }
+}
+
+/// Vectorized single-width FDMT level-0 box extension (`f32x8` 2x unrolled, `0 ULP`).
+pub fn fdmt_box_extend1_opt(wf: &[f32], acc: &mut [f32], out: &mut [f32], n: usize, w: f32)
+    requires {
+        (n ≤ length wf.now)
+        × (n ≤ length acc.old)
+        × (n ≤ length out.old)
+    }
+    ensures {
+        (length acc.new ≡ length acc.old)
+        × (length out.new ≡ length out.old)
+    }
+{
+    let wv = f32x8::splat(w);
+    let mut i: usize = 0;
+    while i + 16 <= n {
+        let a0 = unsafe { f32x8::from_slice_unchecked(acc.split_at(i).1) };
+        let x0 = unsafe { f32x8::from_slice_unchecked(wf.split_at(i).1) };
+        let a1 = unsafe { f32x8::from_slice_unchecked(acc.split_at(i + 8).1) };
+        let x1 = unsafe { f32x8::from_slice_unchecked(wf.split_at(i + 8).1) };
+        let (s0, o0) = box_step_f32x8(a0, x0, wv);
+        let (s1, o1) = box_step_f32x8(a1, x1, wv);
+        unsafe { s0.copy_to_slice_unchecked(acc.split_at_mut(i).1) };
+        unsafe { o0.copy_to_slice_unchecked(out.split_at_mut(i).1) };
+        unsafe { s1.copy_to_slice_unchecked(acc.split_at_mut(i + 8).1) };
+        unsafe { o1.copy_to_slice_unchecked(out.split_at_mut(i + 8).1) };
+        i += 16;
+    }
+    while i + 8 <= n {
+        let a0 = unsafe { f32x8::from_slice_unchecked(acc.split_at(i).1) };
+        let x0 = unsafe { f32x8::from_slice_unchecked(wf.split_at(i).1) };
+        let (s0, o0) = box_step_f32x8(a0, x0, wv);
+        unsafe { s0.copy_to_slice_unchecked(acc.split_at_mut(i).1) };
+        unsafe { o0.copy_to_slice_unchecked(out.split_at_mut(i).1) };
+        i += 8;
+    }
+    while i < n {
+        let s = add32(acc[i], wf[i]);
+        acc[i] = s;
+        out[i] = mul32(s, w);
+        i += 1;
+    }
+}
+
+/// 4-width register-blocked FDMT level-0 box extension (`f32x8`, matching upstream `kBoxBlock = 4`).
+/// Processes `i in head..nsamps` where `head >= s0 + 3`.
+pub fn fdmt_box_extend4_opt(
+    wf: &[f32],
+    acc: &mut [f32],
+    out0: &mut [f32],
+    out1: &mut [f32],
+    out2: &mut [f32],
+    out3: &mut [f32],
+    s0: usize,
+    head: usize,
+    nsamps: usize,
+    w0: f32,
+    w1: f32,
+    w2: f32,
+    w3: f32,
+    keep_acc: usize,
+)
+    requires {
+        (s0 + 3 ≤ head)
+        × (head ≤ nsamps)
+        × (nsamps ≤ length wf.now)
+        × (nsamps ≤ length acc.old)
+        × (nsamps ≤ length out0.old)
+        × (nsamps ≤ length out1.old)
+        × (nsamps ≤ length out2.old)
+        × (nsamps ≤ length out3.old)
+    }
+    ensures {
+        (length acc.new ≡ length acc.old)
+        × (length out0.new ≡ length out0.old)
+        × (length out1.new ≡ length out1.old)
+        × (length out2.new ≡ length out2.old)
+        × (length out3.new ≡ length out3.old)
+    }
+{
+    let wv0 = f32x8::splat(w0);
+    let wv1 = f32x8::splat(w1);
+    let wv2 = f32x8::splat(w2);
+    let wv3 = f32x8::splat(w3);
+    let mut i: usize = head;
+    while i + 8 <= nsamps {
+        let a = unsafe { f32x8::from_slice_unchecked(acc.split_at(i).1) };
+        let x0 = unsafe { f32x8::from_slice_unchecked(wf.split_at(i - s0).1) };
+        let x1 = unsafe { f32x8::from_slice_unchecked(wf.split_at(i - s0 - 1).1) };
+        let x2 = unsafe { f32x8::from_slice_unchecked(wf.split_at(i - s0 - 2).1) };
+        let x3 = unsafe { f32x8::from_slice_unchecked(wf.split_at(i - s0 - 3).1) };
+        let (a4, o0, o1, o2, o3) = box_block4_f32x8(a, x0, x1, x2, x3, wv0, wv1, wv2, wv3);
+        unsafe { o0.copy_to_slice_unchecked(out0.split_at_mut(i).1) };
+        unsafe { o1.copy_to_slice_unchecked(out1.split_at_mut(i).1) };
+        unsafe { o2.copy_to_slice_unchecked(out2.split_at_mut(i).1) };
+        unsafe { o3.copy_to_slice_unchecked(out3.split_at_mut(i).1) };
+        if keep_acc != 0 {
+            unsafe { a4.copy_to_slice_unchecked(acc.split_at_mut(i).1) };
+        }
+        i += 8;
+    }
+    while i < nsamps {
+        let mut a = acc[i];
+        a = add32(a, wf[i - s0]);
+        out0[i] = mul32(a, w0);
+        a = add32(a, wf[i - s0 - 1]);
+        out1[i] = mul32(a, w1);
+        a = add32(a, wf[i - s0 - 2]);
+        out2[i] = mul32(a, w2);
+        a = add32(a, wf[i - s0 - 3]);
+        out3[i] = mul32(a, w3);
+        if keep_acc != 0 {
+            acc[i] = a;
+        }
+        i += 1;
+    }
+}
+
+// ============================================================================
+// DDMT vectorized kernels: f32 (Regime B, 0 ULP) and u8 -> i32 (Regime A, 0 LSB)
+// ============================================================================
+
+/// L1d-cache-tiled 8x `f32x8` (64 samples/tile, 16-channel L1d blocks) DDMT delay-and-sum (`0 ULP`).
+/// Outer loop over time tiles `t += 64`, middle loop over 16-channel blocks `c0 += 16`, inner loop
+/// over `idm in 0..ndm` so the 16-channel slice of `stitched` (~10 KB) stays 100% L1d-resident
+/// across all dispersion trials while preserving exact left-to-right ascending float addition order.
+pub fn ddmt_delay_sum_f32_opt(
+    stitched: &[f32],
+    active_offsets: &[usize],
+    n_active: usize,
+    ndm: usize,
+    n_out: usize,
+    dmt_out: &mut [f32],
+)
+    requires {
+        (ndm * n_active ≤ length active_offsets.now)
+        × (ndm * n_out ≤ length dmt_out.old)
+        × (specs.all_offsets_ok active_offsets.now (ndm * n_active) n_out (length stitched.now))
+    }
+    ensures { length dmt_out.new ≡ length dmt_out.old }
+{
+    if ndm == 0 {
+        return;
+    }
+    if n_active == 0 {
+        let total = ndm * n_out;
+        let mut z: usize = 0;
+        while z < total {
+            dmt_out[z] = 0.0;
+            z += 1;
+        }
+        return;
+    }
+
+    let mut t: usize = 0;
+    while n_out - t >= 64 {
+        let mut c0: usize = 0;
+        while c0 < n_active {
+            let rem = n_active - c0;
+            let step = if rem < 32 { rem } else { 32 };
+            let c_end = c0 + step;
+            let mut idm: usize = 0;
+            while idm < ndm {
+                let out_off = idm * n_out + t;
+                let off_base = idm * n_active;
+                let mut acc0: f32x8;
+                let mut acc1: f32x8;
+                let mut acc2: f32x8;
+                let mut acc3: f32x8;
+                let mut acc4: f32x8;
+                let mut acc5: f32x8;
+                let mut acc6: f32x8;
+                let mut acc7: f32x8;
+                if c0 == 0 {
+                    acc0 = f32x8::splat(0.0);
+                    acc1 = f32x8::splat(0.0);
+                    acc2 = f32x8::splat(0.0);
+                    acc3 = f32x8::splat(0.0);
+                    acc4 = f32x8::splat(0.0);
+                    acc5 = f32x8::splat(0.0);
+                    acc6 = f32x8::splat(0.0);
+                    acc7 = f32x8::splat(0.0);
+                } else {
+                    prove! { out_off + 64 ≤ length dmt_out.old };
+                    let (_, ot) = dmt_out.split_at(out_off);
+                    acc0 = unsafe { f32x8::from_slice_unchecked(ot) };
+                    acc1 = unsafe { f32x8::from_slice_unchecked(ot.split_at(8).1) };
+                    acc2 = unsafe { f32x8::from_slice_unchecked(ot.split_at(16).1) };
+                    acc3 = unsafe { f32x8::from_slice_unchecked(ot.split_at(24).1) };
+                    acc4 = unsafe { f32x8::from_slice_unchecked(ot.split_at(32).1) };
+                    acc5 = unsafe { f32x8::from_slice_unchecked(ot.split_at(40).1) };
+                    acc6 = unsafe { f32x8::from_slice_unchecked(ot.split_at(48).1) };
+                    acc7 = unsafe { f32x8::from_slice_unchecked(ot.split_at(56).1) };
+                }
+                let mut k: usize = c0;
+                while k < c_end {
+                    let off = active_offsets[off_base + k] + t;
+                    prove! { off + 64 ≤ length stitched.now };
+                    let (_, tile) = stitched.split_at(off);
+                    let v0 = unsafe { f32x8::from_slice_unchecked(tile) };
+                    let v1 = unsafe { f32x8::from_slice_unchecked(tile.split_at(8).1) };
+                    let v2 = unsafe { f32x8::from_slice_unchecked(tile.split_at(16).1) };
+                    let v3 = unsafe { f32x8::from_slice_unchecked(tile.split_at(24).1) };
+                    let v4 = unsafe { f32x8::from_slice_unchecked(tile.split_at(32).1) };
+                    let v5 = unsafe { f32x8::from_slice_unchecked(tile.split_at(40).1) };
+                    let v6 = unsafe { f32x8::from_slice_unchecked(tile.split_at(48).1) };
+                    let v7 = unsafe { f32x8::from_slice_unchecked(tile.split_at(56).1) };
+                    acc0 = add_f32x8(acc0, v0);
+                    acc1 = add_f32x8(acc1, v1);
+                    acc2 = add_f32x8(acc2, v2);
+                    acc3 = add_f32x8(acc3, v3);
+                    acc4 = add_f32x8(acc4, v4);
+                    acc5 = add_f32x8(acc5, v5);
+                    acc6 = add_f32x8(acc6, v6);
+                    acc7 = add_f32x8(acc7, v7);
+                    k += 1;
+                }
+                unsafe { acc0.copy_to_slice_unchecked(dmt_out.split_at_mut(out_off).1) };
+                unsafe { acc1.copy_to_slice_unchecked(dmt_out.split_at_mut(out_off + 8).1) };
+                unsafe { acc2.copy_to_slice_unchecked(dmt_out.split_at_mut(out_off + 16).1) };
+                unsafe { acc3.copy_to_slice_unchecked(dmt_out.split_at_mut(out_off + 24).1) };
+                unsafe { acc4.copy_to_slice_unchecked(dmt_out.split_at_mut(out_off + 32).1) };
+                unsafe { acc5.copy_to_slice_unchecked(dmt_out.split_at_mut(out_off + 40).1) };
+                unsafe { acc6.copy_to_slice_unchecked(dmt_out.split_at_mut(out_off + 48).1) };
+                unsafe { acc7.copy_to_slice_unchecked(dmt_out.split_at_mut(out_off + 56).1) };
+                idm += 1;
+            }
+            c0 = c_end;
+        }
+        t += 64;
+    }
+
+    let t_rem = t;
+    let mut idm2: usize = 0;
+    while idm2 < ndm {
+        let out_base = idm2 * n_out;
+        let off_base = idm2 * n_active;
+        let mut t2: usize = t_rem;
+        while t2 + 8 <= n_out {
+            let mut acc = f32x8::splat(0.0);
+            let mut k2: usize = 0;
+            while k2 < n_active {
+                let off = active_offsets[off_base + k2] + t2;
+                let v = unsafe { f32x8::from_slice_unchecked(stitched.split_at(off).1) };
+                acc = add_f32x8(acc, v);
+                k2 += 1;
+            }
+            unsafe { acc.copy_to_slice_unchecked(dmt_out.split_at_mut(out_base + t2).1) };
+            t2 += 8;
+        }
+        while t2 < n_out {
+            let mut acc: f32 = 0.0;
+            let mut k3: usize = 0;
+            while k3 < n_active {
+                let off = active_offsets[off_base + k3] + t2;
+                acc = add32(acc, stitched[off]);
+                k3 += 1;
+            }
+            dmt_out[out_base + t2] = acc;
+            t2 += 1;
+        }
+        idm2 += 1;
+    }
+}
+
+/// L1d-cache-tiled 4x `u8x16 -> u16x16 -> 8x i32x8` (64 samples/tile, `t` outer, `idm` inner)
+/// DDMT delay-and-sum (`0 LSB` exact!).
+/// Keeps the active-channel time window (~10 KB for 60ch) 100% L1d-resident across all DMs,
+/// with a fast single-pass `u16x16` path for `n_active <= 255` and a 255-channel chunked path
+/// for arbitrary `n_active <= 8_000_000`.
+pub fn ddmt_delay_sum_u8_opt(
+    stitched: &[u8],
+    active_offsets: &[usize],
+    n_active: usize,
+    ndm: usize,
+    n_out: usize,
+    dmt_out: &mut [i32],
+)
+    requires {
+        (n_active ≤ 8000000)
+        × (ndm * n_active ≤ length active_offsets.now)
+        × (ndm * n_out ≤ length dmt_out.old)
+        × (specs.all_offsets_ok active_offsets.now (ndm * n_active) n_out (length stitched.now))
+    }
+    ensures { length dmt_out.new ≡ length dmt_out.old }
+{
+    if ndm == 0 {
+        return;
+    }
+    let mut t: usize = 0;
+    while n_out - t >= 64 {
+        let mut idm: usize = 0;
+        while idm < ndm {
+            let out_off = idm * n_out + t;
+            let off_base = idm * n_active;
+            if n_active <= 255 {
+                let mut sub0 = u16x16::splat(0);
+                let mut sub1 = u16x16::splat(0);
+                let mut sub2 = u16x16::splat(0);
+                let mut sub3 = u16x16::splat(0);
+                let mut j0: usize = 0;
+                while j0 < n_active {
+                    let off = active_offsets[off_base + j0] + t;
+                    prove! { off + 64 ≤ length stitched.now };
+                    let (_, tile) = stitched.split_at(off);
+                    let b0 = unsafe { u8x16::from_slice_unchecked(tile) };
+                    let b1 = unsafe { u8x16::from_slice_unchecked(tile.split_at(16).1) };
+                    let b2 = unsafe { u8x16::from_slice_unchecked(tile.split_at(32).1) };
+                    let b3 = unsafe { u8x16::from_slice_unchecked(tile.split_at(48).1) };
+                    sub0 = widen_add_u8x16_u16x16(sub0, b0);
+                    sub1 = widen_add_u8x16_u16x16(sub1, b1);
+                    sub2 = widen_add_u8x16_u16x16(sub2, b2);
+                    sub3 = widen_add_u8x16_u16x16(sub3, b3);
+                    j0 += 1;
+                }
+                let z = i32x8::splat(0);
+                let (a0, a1) = flush_u16x16_to_i32x8(z, z, sub0);
+                let (a2, a3) = flush_u16x16_to_i32x8(z, z, sub1);
+                let (a4, a5) = flush_u16x16_to_i32x8(z, z, sub2);
+                let (a6, a7) = flush_u16x16_to_i32x8(z, z, sub3);
+                unsafe { a0.copy_to_slice_unchecked(dmt_out.split_at_mut(out_off).1) };
+                unsafe { a1.copy_to_slice_unchecked(dmt_out.split_at_mut(out_off + 8).1) };
+                unsafe { a2.copy_to_slice_unchecked(dmt_out.split_at_mut(out_off + 16).1) };
+                unsafe { a3.copy_to_slice_unchecked(dmt_out.split_at_mut(out_off + 24).1) };
+                unsafe { a4.copy_to_slice_unchecked(dmt_out.split_at_mut(out_off + 32).1) };
+                unsafe { a5.copy_to_slice_unchecked(dmt_out.split_at_mut(out_off + 40).1) };
+                unsafe { a6.copy_to_slice_unchecked(dmt_out.split_at_mut(out_off + 48).1) };
+                unsafe { a7.copy_to_slice_unchecked(dmt_out.split_at_mut(out_off + 56).1) };
+            } else {
+                let mut acc0 = i32x8::splat(0);
+                let mut acc1 = i32x8::splat(0);
+                let mut acc2 = i32x8::splat(0);
+                let mut acc3 = i32x8::splat(0);
+                let mut acc4 = i32x8::splat(0);
+                let mut acc5 = i32x8::splat(0);
+                let mut acc6 = i32x8::splat(0);
+                let mut acc7 = i32x8::splat(0);
+                let mut k: usize = 0;
+                while k < n_active {
+                    let rem = n_active - k;
+                    let step = if rem < 255 { rem } else { 255 };
+                    let blk_end = k + step;
+                    let mut sub0 = u16x16::splat(0);
+                    let mut sub1 = u16x16::splat(0);
+                    let mut sub2 = u16x16::splat(0);
+                    let mut sub3 = u16x16::splat(0);
+                    let mut j: usize = k;
+                    while j < blk_end {
+                        let off = active_offsets[off_base + j] + t;
+                        prove! { off + 64 ≤ length stitched.now };
+                        let (_, tile) = stitched.split_at(off);
+                        let b0 = unsafe { u8x16::from_slice_unchecked(tile) };
+                        let b1 = unsafe { u8x16::from_slice_unchecked(tile.split_at(16).1) };
+                        let b2 = unsafe { u8x16::from_slice_unchecked(tile.split_at(32).1) };
+                        let b3 = unsafe { u8x16::from_slice_unchecked(tile.split_at(48).1) };
+                        sub0 = widen_add_u8x16_u16x16(sub0, b0);
+                        sub1 = widen_add_u8x16_u16x16(sub1, b1);
+                        sub2 = widen_add_u8x16_u16x16(sub2, b2);
+                        sub3 = widen_add_u8x16_u16x16(sub3, b3);
+                        j += 1;
+                    }
+                    let (n0, n1) = flush_u16x16_to_i32x8(acc0, acc1, sub0);
+                    let (n2, n3) = flush_u16x16_to_i32x8(acc2, acc3, sub1);
+                    let (n4, n5) = flush_u16x16_to_i32x8(acc4, acc5, sub2);
+                    let (n6, n7) = flush_u16x16_to_i32x8(acc6, acc7, sub3);
+                    acc0 = n0;
+                    acc1 = n1;
+                    acc2 = n2;
+                    acc3 = n3;
+                    acc4 = n4;
+                    acc5 = n5;
+                    acc6 = n6;
+                    acc7 = n7;
+                    k = blk_end;
+                }
+                unsafe { acc0.copy_to_slice_unchecked(dmt_out.split_at_mut(out_off).1) };
+                unsafe { acc1.copy_to_slice_unchecked(dmt_out.split_at_mut(out_off + 8).1) };
+                unsafe { acc2.copy_to_slice_unchecked(dmt_out.split_at_mut(out_off + 16).1) };
+                unsafe { acc3.copy_to_slice_unchecked(dmt_out.split_at_mut(out_off + 24).1) };
+                unsafe { acc4.copy_to_slice_unchecked(dmt_out.split_at_mut(out_off + 32).1) };
+                unsafe { acc5.copy_to_slice_unchecked(dmt_out.split_at_mut(out_off + 40).1) };
+                unsafe { acc6.copy_to_slice_unchecked(dmt_out.split_at_mut(out_off + 48).1) };
+                unsafe { acc7.copy_to_slice_unchecked(dmt_out.split_at_mut(out_off + 56).1) };
+            }
+            idm += 1;
+        }
+        t += 64;
+    }
+
+    let t_rem = t;
+    let mut idm2: usize = 0;
+    while idm2 < ndm {
+        let out_base = idm2 * n_out;
+        let off_base = idm2 * n_active;
+        let mut t2: usize = t_rem;
+        while t2 + 8 <= n_out {
+            let mut acc = i32x8::splat(0);
+            let mut k2: usize = 0;
+            while k2 < n_active {
+                let off = active_offsets[off_base + k2] + t2;
+                let bv = unsafe { u8x8::from_slice_unchecked(stitched.split_at(off).1) };
+                acc = widen_add_u8x8_i32x8(acc, bv);
+                k2 += 1;
+            }
+            unsafe { acc.copy_to_slice_unchecked(dmt_out.split_at_mut(out_base + t2).1) };
+            t2 += 8;
+        }
+        while t2 < n_out {
+            let mut acc: i32 = 0;
+            let mut k3: usize = 0;
+            while k3 < n_active {
+                let off = active_offsets[off_base + k3] + t2;
+                acc = acc + (stitched[off] as i32);
+                k3 += 1;
+            }
+            dmt_out[out_base + t2] = acc;
+            t2 += 1;
+        }
+        idm2 += 1;
+    }
+}
+
+#[test]
+fn test_dmt_opt_simd()
+    panics_only_if { ⊤ }
+{
+    let a: [f32; 40] = [2.0; 40];
+    let b: [f32; 40] = [3.0; 40];
+    let mut out: [f32; 40] = [0.0; 40];
+    fdmt_add_slices_opt(&a, &b, &mut out, 40);
+    assert_eq!(out[0], 5.0);
+    assert_eq!(out[31], 5.0);
+    assert_eq!(out[39], 5.0);
+
+    let mut acc: [f32; 16] = [1.0; 16];
+    let mut o0: [f32; 16] = [0.0; 16];
+    let mut o1: [f32; 16] = [0.0; 16];
+    let mut o2: [f32; 16] = [0.0; 16];
+    let mut o3: [f32; 16] = [0.0; 16];
+    let wf: [f32; 16] = [1.0; 16];
+    fdmt_box_extend4_opt(
+        &wf, &mut acc, &mut o0, &mut o1, &mut o2, &mut o3,
+        1, 4, 16, 0.5, 0.25, 0.25, 0.2, 1,
+    );
+    assert_eq!(o0[4], 1.0);
+    assert_eq!(o1[4], 0.75);
+    assert_eq!(acc[4], 5.0);
+
+    let st_f32: [f32; 80] = [1.5; 80];
+    let offsets: [usize; 2] = [0, 40];
+    let mut dout_f32: [f32; 40] = [0.0; 40];
+    ddmt_delay_sum_f32_opt(&st_f32, &offsets, 2, 1, 40, &mut dout_f32);
+    assert_eq!(dout_f32[0], 3.0);
+    assert_eq!(dout_f32[39], 3.0);
+
+    let st_u8: [u8; 80] = [7; 80];
+    let mut dout_i32: [i32; 40] = [0; 40];
+    ddmt_delay_sum_u8_opt(&st_u8, &offsets, 2, 1, 40, &mut dout_i32);
+    assert_eq!(dout_i32[0], 14);
+    assert_eq!(dout_i32[31], 14);
+    assert_eq!(dout_i32[39], 14);
+}

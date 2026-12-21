@@ -1,0 +1,102 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Auto use auto, with_elements
+from Rattle.core.specs.Lemmas.Numbers.Simd use get_or-zip_with, lanes
+from Rattle.core.specs.Numbers.Simd use i32 as simd_i32, u16 as simd_u16, u8 as simd_u8
+from Rattle.dmt_opt.crate.needs use
+    add_f32x8-returns-goal, box_block4_f32x8-returns-goal, box_step_f32x8-returns-goal,
+    ddmt_delay_sum_f32_opt-prove-2-goal, flush_u16x16_to_i32x8-returns-goal,
+    widen_add_u8x16_u16x16-returns-goal, widen_add_u8x8_i32x8-returns-goal
+from Rattle.dsp_core.specs.Lanes use lane_f32
+from Rattle.dsp_core.specs.Lemmas.Canon use add-canon-l, canon, mul-canon-l
+from Rattle.dsp_core.specs.Lemmas.SimdLanes use get_or-map-lt, simd_f32_op, simd_mul_cr, simd_z_op
+from RattleIeee.Arithmetic use add, mul
+from RattleIeee.Float use binary32
+from RattleIntegers.Integer use pos
+from RattleIntegers.Proofs.Integer use integers
+from RattleLanguage.Operators use wrap
+from RattleLanguage.Syntax use i32 as ty_i32
+from native.List use elements, get_elem?-eq-get_or, get_or, length-set, lengths
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+pub ruleset default_tactic = (with_elements, auto, canon, integers, lanes, length-set)
+
+wrap_i32_small : (v : ℕ) → v < 65536 → wrap ty_i32 (pos v) ≡ pos v
+wrap_i32_small v hv = grind (integers, hv)
+
+pub add_f32x8-returns {𝓁} : add_f32x8-returns-goal {𝓁}
+add_f32x8-returns known l lt =
+    simd_f32_op (add binary32) known.args.a known.args.b known.add.result l known.add.ensures.value omega omega
+
+pub box_step_f32x8-returns {𝓁} : box_step_f32x8-returns-goal {𝓁}
+box_step_f32x8-returns known l lt =
+    let hs = simd_f32_op (add binary32) known.args.acc known.args.x known.add-s.result l known.add-s.ensures.value omega omega in
+    let ho = simd_mul_cr known.add-s.result known.args.w known.mul-o.result l known.mul-o.ensures.value omega omega in
+    (hs, ho ∙ ap (λ v. mul binary32 v (lane_f32 known.args.w l)) hs)
+
+pub box_block4_f32x8-returns {𝓁} : box_block4_f32x8-returns-goal {𝓁}
+box_block4_f32x8-returns known l lt =
+    let s1 = known.box_step_f32x8-a1.ensures.value l lt in
+    let s2 = known.box_step_f32x8-a2.ensures.value l lt in
+    let s3 = known.box_step_f32x8-a3.ensures.value l lt in
+    let s4 = known.box_step_f32x8-a4.ensures.value l lt in
+    let c1 = add-canon-l binary32 (lane_f32 known.box_step_f32x8-a1.result.0 l) (lane_f32 known.args.x1 l) in
+    let c2 = add-canon-l binary32 (lane_f32 known.box_step_f32x8-a2.result.0 l) (lane_f32 known.args.x2 l) in
+    let c3 = add-canon-l binary32 (lane_f32 known.box_step_f32x8-a3.result.0 l) (lane_f32 known.args.x3 l) in
+    let a2_eq = s2.0 ∙ sym c1 ∙ ap (λ v. add binary32 v (lane_f32 known.args.x1 l)) s1.0 in
+    let a3_eq = s3.0 ∙ sym c2 ∙ ap (λ v. add binary32 v (lane_f32 known.args.x2 l)) a2_eq in
+    let a4_eq = s4.0 ∙ sym c3 ∙ ap (λ v. add binary32 v (lane_f32 known.args.x3 l)) a3_eq in
+    let o1_eq = s2.1 ∙ ap (λ v. mul binary32 v (lane_f32 known.args.w1 l)) (sym c1 ∙ ap (λ v. add binary32 v (lane_f32 known.args.x1 l)) s1.0) in
+    let o2_eq = s3.1 ∙ ap (λ v. mul binary32 v (lane_f32 known.args.w2 l)) (sym c2 ∙ ap (λ v. add binary32 v (lane_f32 known.args.x2 l)) a2_eq) in
+    let o3_eq = s4.1 ∙ ap (λ v. mul binary32 v (lane_f32 known.args.w3 l)) (sym c3 ∙ ap (λ v. add binary32 v (lane_f32 known.args.x3 l)) a3_eq) in
+    (a4_eq, s1.1, o1_eq, o2_eq, o3_eq)
+
+pub widen_add_u8x16_u16x16-returns {𝓁} : widen_add_u8x16_u16x16-returns-goal {𝓁}
+widen_add_u8x16_u16x16-returns known l lt =
+    let step1 = ap (λ xs. get_or xs l 0) known.add.ensures.value
+        ∙ get_or-zip_with simd_u16.add known.args.acc known.cast.result l 0 0 0 omega omega in
+    let step2 = ap (λ xs. get_or xs l 0) known.cast.ensures.value
+        ∙ get_or-map-lt (λ v. simd_u16.from_number (simd_u8.to_number v)) known.args.x l 0 0 omega in
+    let rng = known.ranges.x-lanes l lt in
+    grind only (step1, step2, rng, integers)
+
+pub widen_add_u8x8_i32x8-returns {𝓁} : widen_add_u8x8_i32x8-returns-goal {𝓁}
+widen_add_u8x8_i32x8-returns known l lt =
+    let step1 = simd_z_op simd_i32.add known.args.acc known.cast.result known.add.result l known.add.ensures.value omega omega in
+    let step2 = ap (λ xs. get_or xs l (pos 0)) known.cast.ensures.value
+        ∙ get_or-map-lt (λ v. simd_i32.from_number (simd_u8.to_number v)) known.args.x l 0 (pos 0) omega in
+    let rng = known.ranges.x-lanes l lt in
+    let wr = wrap_i32_small (get_or known.args.x l 0) omega in
+    step1 ∙ ap (λ y. simd_i32.add (get_or known.args.acc l (pos 0)) y) (step2 ∙ wr)
+
+pub flush_u16x16_to_i32x8-returns {𝓁} : flush_u16x16_to_i32x8-returns-goal {𝓁}
+flush_u16x16_to_i32x8-returns known =
+    (
+        λ l lt.
+            let step1 = simd_z_op simd_i32.add known.args.acc_lo known.cast-lo.result known.add.result l known.add.ensures.value omega omega in
+            let step2 = ap (λ xs. get_or xs l (pos 0)) known.cast-lo.ensures.value
+                ∙ get_or-map-lt (λ v. simd_i32.from_number (simd_u16.to_number v)) known.extract.result l 0 (pos 0) omega in
+            let ext : get_or known.extract.result l 0 ≡ get_or known.args.sub l 0 =
+                grind only (elements, known.extract.ensures.value, lt) in
+            let rng = known.ranges.sub-lanes l omega in
+            let wr = wrap_i32_small (get_or known.args.sub l 0) omega in
+            step1 ∙ ap (λ y. simd_i32.add (get_or known.args.acc_lo l (pos 0)) y) (step2 ∙ ap (λ v. wrap ty_i32 (pos v)) ext ∙ wr),
+        λ l lt.
+            let step1 = simd_z_op simd_i32.add known.args.acc_hi known.cast-hi.result known.add-2.result l known.add-2.ensures.value omega omega in
+            let step2 = ap (λ xs. get_or xs l (pos 0)) known.cast-hi.ensures.value
+                ∙ get_or-map-lt (λ v. simd_i32.from_number (simd_u16.to_number v)) known.extract-2.result l 0 (pos 0) omega in
+            let ext : get_or known.extract-2.result l 0 ≡ get_or known.args.sub (8 + l) 0 =
+                grind only (elements, known.extract-2.ensures.value, lt) in
+            let rng = known.ranges.sub-lanes (8 + l) omega in
+            let wr = wrap_i32_small (get_or known.args.sub (8 + l) 0) omega in
+            step1 ∙ ap (λ y. simd_i32.add (get_or known.args.acc_hi l (pos 0)) y) (step2 ∙ ap (λ v. wrap ty_i32 (pos v)) ext ∙ wr)
+    )
+
+pub ddmt_delay_sum_f32_opt-prove-2 {𝓁} : ddmt_delay_sum_f32_opt-prove-2-goal {𝓁}
+ddmt_delay_sum_f32_opt-prove-2 known =
+    let idx_lt : known.off_base.result + known.loop-k.k < known.args.ndm * known.args.n_active = grind in
+    let ok = known.requires.2 (known.off_base.result + known.loop-k.k) idx_lt in
+    let eqv = get_elem?-eq-get_or known.args.active_offsets.now 0 {n = known.off_base.result + known.loop-k.k} omega in
+    grind (ok, eqv, known.element-active_offsets.is)

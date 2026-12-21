@@ -1,0 +1,17 @@
+load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
+
+rattle_library(
+    name = "dmt_opt",
+    deps = [
+        "//dmt/base:dmt_base",
+        "//dsp_core",
+        "@rattle//library/std",
+    ],
+    visibility = ["//dmt:__subpackages__"],
+)
+
+rattle_test(
+    name = "dmt_opt_test",
+    size = "small",
+    crate = ":dmt_opt",
+)

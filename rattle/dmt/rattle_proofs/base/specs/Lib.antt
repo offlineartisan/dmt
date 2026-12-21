@@ -1,0 +1,35 @@
+-- Specifications for `pravirkr/dmt` baseline FDMT & DDMT kernels.
+-- Re-exports shared lane selectors from `dsp_core`.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+pub from Rattle.dsp_core.specs use clane_f32, lane_f32, lane_z
+from RattleIntegers.Integer use pos, ℤ, ◌+ℤ◌
+from native.List use get_or
+from reals.Rational.Rat use ℚ, ◌+◌ as ◌+ℚ◌
+from std.List use List, [], ◌∷◌
+
+-- Exact integer sum of `u8` channel samples in ℤ (Regime A).
+abbrev pub ddmt_sum_u8 : List ℕ → ℤ
+ddmt_sum_u8 [] = pos 0
+ddmt_sum_u8 (x ∷ xs) = pos x +ℤ ddmt_sum_u8 xs
+
+-- Every element in a `u8` sample list is strictly below 256.
+abbrev pub ddmt_all_u8 : List ℕ → Type 0
+ddmt_all_u8 [] = (zero ≤ zero)
+ddmt_all_u8 (x ∷ xs) = (x ≤ 255) × ddmt_all_u8 xs
+
+-- Every precomputed channel offset `idx < count` fits a contiguous slice of length `n_out`
+-- inside a buffer of length `limit`.
+abbrev pub all_offsets_ok : List ℕ → ℕ → ℕ → ℕ → Type 0
+all_offsets_ok offsets count n_out limit =
+    (idx : ℕ) → idx < count → get_or offsets idx 0 + n_out ≤ limit
+
+-- Dyadic integer box weight formula from `dmt`:
+--   weight = ((2^own + box_len / 2) / box_len) * 2^(bits - own)
+abbrev pub box_weight_nat : ℕ → ℕ → ℕ → ℕ
+box_weight_nat box_len own bits =
+    ((2 ^ own + box_len / 2) / box_len) * (2 ^ (bits - own))
+
+-- Exact rational model of FDMT offset-add combine step.
+abbrev pub fdmt_offset_add_q : ℚ → ℚ → ℚ
+fdmt_offset_add_q a b = a +ℚ b

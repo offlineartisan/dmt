@@ -1,0 +1,33 @@
+load("@rattle//bazel:rules.bzl", "rattle_exports", "rattle_join", "rattle_library")
+load("@rules_cc//cc:cc_binary.bzl", "cc_binary")
+
+rattle_library(
+    name = "dmt_bridge",
+    deps = [
+        "//dmt/base:dmt_base",
+        "//dmt/opt:dmt_opt",
+        "//dsp_core",
+        "@rattle//library/std",
+    ],
+)
+
+rattle_exports(
+    name = "exports",
+    crate = ":dmt_bridge",
+)
+
+cc_binary(
+    name = "image",
+    linkshared = True,
+    linkopts = ["-fuse-ld=bfd"],
+    tags = ["manual"],
+    deps = [":exports"],
+)
+
+rattle_join(
+    name = "libdmt_rattle.so",
+    crate = ":dmt_bridge",
+    image = ":image",
+    o3 = True,
+    whole_program = True,
+)

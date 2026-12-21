@@ -1,0 +1,62 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+pub mod DmtTheorems
+from Prim.Native.Nat use ℕ, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Auto use auto, with_elements
+from Rattle.dmt_base.crate.needs use
+    fdmt_add_slices_base-loop-i-preserved-goal, fdmt_box_extend1_base-loop-i-preserved-goal
+from Rattle.dsp_core.specs.Lemmas.Canon use canon, mul-canon-l
+from RattleIeee.Float use binary32, canonical_nan, canonicalize
+from RattleIntegers.Proofs.Integer use integers
+from native.List use elements, get_elem?-eq-get_or, length-set
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, sym, ◌∙◌, ◌≡◌
+
+pub ruleset default_tactic = (with_elements, auto, canon, integers, length-set)
+
+pub fdmt_add_slices_base-loop-i-preserved {𝓁} : fdmt_add_slices_base-loop-i-preserved-goal {𝓁}
+fdmt_add_slices_base-loop-i-preserved known =
+    (
+        omega,
+        grind (length-set),
+        λ j lt.
+            let cases : (j < known.loop-i.i) ⊎ (j ≡ known.loop-i.i) = omega in
+            elim cases [
+                inl hlt ↦ grind (elements, known.loop-i.invariant.2 j hlt)
+                | inr heq ↦
+                    let va = get_elem?-eq-get_or known.args.a.now canonical_nan {n = known.loop-i.i} omega in
+                    let vb = get_elem?-eq-get_or known.args.b.now canonical_nan {n = known.loop-i.i} omega in
+                    grind (elements, heq, va, vb, known.element-a.is, known.element-b.is, known.add32-out.ensures.value)
+            ]
+    )
+
+pub fdmt_box_extend1_base-loop-i-preserved {𝓁} : fdmt_box_extend1_base-loop-i-preserved-goal {𝓁}
+fdmt_box_extend1_base-loop-i-preserved known =
+    (
+        omega,
+        grind (length-set),
+        grind (length-set),
+        λ j ge lt. grind (elements, known.loop-i.invariant.3 j omega lt),
+        λ j lt.
+            let cases : (j < known.loop-i.i) ⊎ (j ≡ known.loop-i.i) = omega in
+            elim cases [
+                inl hlt ↦ grind (elements, known.loop-i.invariant.4 j hlt)
+                | inr heq ↦
+                    let vacc = get_elem?-eq-get_or known.loop-i.acc canonical_nan {n = known.loop-i.i} omega in
+                    let vorig = known.loop-i.invariant.3 known.loop-i.i omega known.loop-i-test.is in
+                    let vwf = get_elem?-eq-get_or known.args.wf.now canonical_nan {n = known.loop-i.i} omega in
+                    grind (elements, heq, vacc, vorig, vwf, known.element-acc.is, known.element-wf.is, known.add32-s.ensures.value)
+            ],
+        λ j lt.
+            let cases : (j < known.loop-i.i) ⊎ (j ≡ known.loop-i.i) = omega in
+            elim cases [
+                inl hlt ↦ grind (elements, known.loop-i.invariant.5 j hlt)
+                | inr heq ↦
+                    let vacc = get_elem?-eq-get_or known.loop-i.acc canonical_nan {n = known.loop-i.i} omega in
+                    let vorig = known.loop-i.invariant.3 known.loop-i.i omega known.loop-i-test.is in
+                    let vwf = get_elem?-eq-get_or known.args.wf.now canonical_nan {n = known.loop-i.i} omega in
+                    let mcanon = mul-canon-l binary32 known.add32-s.result known.args.w in
+                    grind (elements, heq, vacc, vorig, vwf, mcanon, known.element-acc.is, known.element-wf.is, known.add32-s.ensures.value, known.mul32-out.ensures.value)
+            ]
+    )
