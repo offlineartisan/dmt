@@ -1,0 +1,29 @@
+-- SPDX-License-Identifier: MIT
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.dmt_tile.crate.given use tile_base-given, tile_opt-given
+from native.List use get_or, length
+from std.Path use ◌≡◌
+
+abbrev pub tile_base {𝓁} : tile_base-given {𝓁, _}
+tile_base = record {
+  loop-i = λ now.
+    (now.i ≤ now.n)
+    × (length now.dst.old ≡ length now.args.dst.old)
+    × ((j : ℕ) → j < now.i → get_or now.dst.old j 0 ≡ get_or now.src.now (64 * j + now.c) 0)
+    × ((j : ℕ) → now.i ≤ j → get_or now.dst.old j 0 ≡ get_or now.args.dst.old j 0);
+  loop-i-measure = λ now. now.n - now.i;
+}
+
+abbrev pub tile_opt {𝓁} : tile_opt-given {𝓁, _}
+tile_opt = record {
+  loop-i = λ now.
+    (now.i ≤ now.n)
+    × (length now.dst.old ≡ length now.args.dst.old)
+    × ((j : ℕ) → j < now.i → get_or now.dst.old j 0 ≡ get_or now.src.now (64 * j + now.c) 0)
+    × ((j : ℕ) → now.i ≤ j → get_or now.dst.old j 0 ≡ get_or now.args.dst.old j 0)
+    × (now.p ≡ 64 * now.i + now.c);
+  loop-i-measure = λ now. now.n - now.i;
+}

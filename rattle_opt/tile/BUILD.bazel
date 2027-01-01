@@ -1,0 +1,31 @@
+# SPDX-License-Identifier: MIT
+load("@rattle//bazel:rules.bzl", "rattle_exports", "rattle_join", "rattle_library", "rattle_test")
+load("@rules_cc//cc:cc_binary.bzl", "cc_binary")
+
+rattle_library(
+    name = "dmt_tile",
+    proved = True,
+    deps = ["@rattle//library/std"],
+)
+
+rattle_test(
+    name = "dmt_tile_test",
+    size = "small",
+    crate = ":dmt_tile",
+)
+
+rattle_exports(name = "exports", crate = ":dmt_tile")
+cc_binary(
+    name = "image",
+    linkshared = True,
+    linkopts = ["-fuse-ld=bfd"],
+    tags = ["manual"],
+    deps = [":exports"],
+)
+rattle_join(
+    name = "libdmt_tile.so",
+    crate = ":dmt_tile",
+    image = ":image",
+    o3 = True,
+    whole_program = True,
+)

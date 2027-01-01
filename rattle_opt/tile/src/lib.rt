@@ -1,0 +1,52 @@
+// SPDX-License-Identifier: MIT
+#![targets("x86_64-linux")]
+#![total]
+
+ghost { from native.List use get_or };
+
+#[unsafe(no_mangle)]
+pub extern "C" fn tile_base(src: &[u8], dst: &mut [u8], c: usize, n: usize)
+    requires { (4096 ≤ length src.now) × (c < 64) × (n ≤ 64) × (n ≤ length dst.old) }
+    ensures {
+        (length dst.new ≡ length dst.old)
+        × ((j : ℕ) → j < n → get_or dst.new j 0 ≡ get_or src.now (64 * j + c) 0)
+        × ((j : ℕ) → n ≤ j → get_or dst.new j 0 ≡ get_or dst.old j 0)
+    }
+{
+    let mut i: usize = 0;
+    while i < n {
+        dst[i] = src[64 * i + c];
+        i += 1;
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn tile_opt(src: &[u8], dst: &mut [u8], c: usize, n: usize)
+    requires { (4096 ≤ length src.now) × (c < 64) × (n ≤ 64) × (n ≤ length dst.old) }
+    ensures {
+        (length dst.new ≡ length dst.old)
+        × ((j : ℕ) → j < n → get_or dst.new j 0 ≡ get_or src.now (64 * j + c) 0)
+        × ((j : ℕ) → n ≤ j → get_or dst.new j 0 ≡ get_or dst.old j 0)
+    }
+{
+    let mut i: usize = 0;
+    let mut p = c;
+    while i < n {
+        dst[i] = src[p];
+        p += 64;
+        i += 1;
+    }
+}
+
+#[test]
+fn edge()
+    panics_only_if { ⊤ }
+{
+    let mut src: [u8; 4096] = [0; 4096];
+    let mut dst: [u8; 64] = [91; 64];
+    src[4095] = 17;
+    tile_base(&src, &mut dst, 63, 63);
+    assert_eq!(dst[63], 91);
+    tile_opt(&src, &mut dst, 63, 64);
+    assert_eq!(dst[63], 17);
+}

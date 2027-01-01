@@ -1,0 +1,4 @@
+These local experiments model dmt CPU data movement (MIT, Pravir Kumar).
+The local Rattle toolchain is a separate Apache-2.0 dependency.
+The full upstream build uses system FFTW. The row model and FFI check
+do not link FFTW. No combined binary is distributed.

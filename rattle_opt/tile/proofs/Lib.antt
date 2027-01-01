@@ -1,0 +1,38 @@
+-- SPDX-License-Identifier: MIT
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+from Rattle.core.specs.Lemmas.Auto use auto, with_elements
+from Prim.Native.Nat use ◌<◌, ◌*◌, ◌+◌
+from native.List use elements, get_elem?-eq-get_or, length-set
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ◌≡◌
+from Rattle.dmt_tile.crate.needs use tile_base-loop-i-preserved-goal, tile_opt-loop-i-preserved-goal
+
+pub ruleset default_tactic = (auto, with_elements, length-set)
+
+pub tile_base-loop-i-preserved {𝓁} : tile_base-loop-i-preserved-goal {𝓁}
+tile_base-loop-i-preserved known =
+    (omega, grind (length-set),
+     λ j lt.
+        let cases : (j < known.loop-i.i) ⊎ (j ≡ known.loop-i.i) = omega in
+        elim cases [
+            inl before ↦ grind (elements, known.loop-i.invariant.2 j before)
+            | inr same ↦
+                let src = get_elem?-eq-get_or known.args.src.now 0 {n = 64 * known.loop-i.i + known.args.c} omega in
+                grind (elements, src, same, known.element-src.is)
+        ],
+     λ j ge. grind (elements, known.loop-i.invariant.3 j omega))
+
+pub tile_opt-loop-i-preserved {𝓁} : tile_opt-loop-i-preserved-goal {𝓁}
+tile_opt-loop-i-preserved known =
+    (omega, grind (length-set),
+     λ j lt.
+        let cases : (j < known.loop-i.i) ⊎ (j ≡ known.loop-i.i) = omega in
+        elim cases [
+            inl before ↦ grind (elements, known.loop-i.invariant.2 j before)
+            | inr same ↦
+                let src = get_elem?-eq-get_or known.args.src.now 0 {n = 64 * known.loop-i.i + known.args.c} omega in
+                grind (elements, src, same, known.element-src.is)
+        ],
+     λ j ge. grind (elements, known.loop-i.invariant.3 j omega), omega)
